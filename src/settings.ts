@@ -142,7 +142,7 @@ export class AsanaSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("Sync checkboxes in notes")
-      .setDesc("Ticking a checklist item that contains an Asana task link completes the task in Asana, and unticking reopens it.")
+      .setDesc("Ticking a checklist item that contains an Asana task link completes the task in Asana, and unticking reopens it. If Asana can't be updated, the checkbox is changed back.")
       .addToggle((t) =>
         t.setValue(s.syncCheckboxLines).onChange(async (v) => {
           s.syncCheckboxLines = v;

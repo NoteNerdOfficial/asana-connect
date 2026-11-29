@@ -18,6 +18,7 @@ interface SecretStore {
 
 const SECRET_ID = "asana-connect-pat";
 const DEDUPE_MS = 2000;
+const SUPPRESS_MS = 3000;
 
 /** Escapes characters that would break a markdown link label. */
 function linkLabel(name: string): string {
@@ -38,6 +39,7 @@ export default class AsanaPlugin extends Plugin {
   /** "tasks-changed" after any write; "settings-changed" after settings are saved. */
   events = new Events();
   private recentToggles = new Map<string, number>();
+  private suppressedSync = new Map<string, number>();
 
   /** SecretStorage only exists on Obsidian 1.11.4+, so it is feature-detected. */
   private get secrets(): SecretStore | undefined {
@@ -227,7 +229,11 @@ export default class AsanaPlugin extends Plugin {
    * Single entry point for completing/reopening. Returns true on success. Shows a
    * notice on failure, and broadcasts "tasks-changed" so every view refreshes.
    */
-  async setTaskCompleted(gid: string, completed: boolean, opts: { notify?: boolean } = {}): Promise<boolean> {
+  async setTaskCompleted(
+    gid: string,
+    completed: boolean,
+    opts: { notify?: boolean; failNote?: string } = {}
+  ): Promise<boolean> {
     const key = `${gid}:${completed}`;
     const last = this.recentToggles.get(key);
     if (last && Date.now() - last < DEDUPE_MS) return true;
@@ -239,9 +245,26 @@ export default class AsanaPlugin extends Plugin {
       return true;
     } catch (e) {
       this.recentToggles.delete(key);
-      new Notice(`Couldn't ${completed ? "complete" : "reopen"} the task: ${errorMessage(e)}`);
+      const note = opts.failNote ? ` ${opts.failNote}` : "";
+      new Notice(`Couldn't ${completed ? "complete" : "reopen"} the task: ${errorMessage(e)}${note}`);
       return false;
     }
+  }
+
+  /**
+   * Checkbox sync ignores a task for a short while after we revert its checkbox, so
+   * the revert itself (or its echo in other panes) isn't sent back to Asana.
+   */
+  suppressCheckboxSync(gid: string) {
+    this.suppressedSync.set(gid, Date.now());
+  }
+
+  isCheckboxSyncSuppressed(gid: string): boolean {
+    const at = this.suppressedSync.get(gid);
+    if (at === undefined) return false;
+    if (Date.now() - at < SUPPRESS_MS) return true;
+    this.suppressedSync.delete(gid);
+    return false;
   }
 
   private async toggleTaskOnLine(editor: Editor) {

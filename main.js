@@ -29,7 +29,7 @@ __export(main_exports, {
   taskLink: () => taskLink
 });
 module.exports = __toCommonJS(main_exports);
-var import_obsidian9 = require("obsidian");
+var import_obsidian10 = require("obsidian");
 
 // src/api.ts
 var import_obsidian = require("obsidian");
@@ -293,7 +293,9 @@ var AsanaAPI = class {
 };
 
 // src/checkboxSync.ts
+var import_state = require("@codemirror/state");
 var import_view = require("@codemirror/view");
+var import_obsidian2 = require("obsidian");
 
 // src/util/parse.ts
 var MODES = ["my-tasks", "project"];
@@ -408,13 +410,44 @@ function lineCheckboxState(line) {
     return null;
   return { checked: m[2] !== " ", charIndex: m[1].length };
 }
+function findRevertLine(lines, gid, checked, hintLine) {
+  var _a;
+  const matches = (i) => {
+    const text = lines[i];
+    if (text === void 0)
+      return null;
+    const state = lineCheckboxState(text);
+    if (!state || state.checked !== checked)
+      return null;
+    const url = findAsanaUrl(text);
+    if (!url || resolveGid(url) !== gid)
+      return null;
+    return { line: i, charIndex: state.charIndex };
+  };
+  const hit = matches(hintLine);
+  if (hit)
+    return hit;
+  for (let d = 1; d < lines.length; d++) {
+    const found = (_a = matches(hintLine - d)) != null ? _a : matches(hintLine + d);
+    if (found)
+      return found;
+  }
+  return null;
+}
+function setLineCheckbox(line, charIndex, checked) {
+  return line.slice(0, charIndex) + (checked ? "x" : " ") + line.slice(charIndex + 1);
+}
 
 // src/checkboxSync.ts
+var REVERT_NOTE = "The checkbox was changed back.";
 function checkboxSyncExtension(plugin) {
   return import_view.EditorView.updateListener.of((update) => {
     if (!update.docChanged || !plugin.settings.syncCheckboxLines)
       return;
+    if (update.transactions.some((tr) => tr.isUserEvent("set")))
+      return;
     update.changes.iterChanges((fromA, toA, fromB, toB, inserted) => {
+      var _a, _b;
       if (toA - fromA !== 1 || toB - fromB !== 1)
         return;
       const before = update.startState.doc.sliceString(fromA, toA);
@@ -429,14 +462,53 @@ function checkboxSyncExtension(plugin) {
         return;
       const url = findAsanaUrl(line.text);
       const gid = url && resolveGid(url);
-      if (!gid)
+      if (!gid || plugin.isCheckboxSyncSuppressed(gid))
         return;
-      void plugin.setTaskCompleted(gid, state.checked, { notify: true });
+      const view = update.view;
+      const file = (_b = (_a = update.state.field(import_obsidian2.editorInfoField, false)) == null ? void 0 : _a.file) != null ? _b : null;
+      const hintLine = line.number - 1;
+      void plugin.setTaskCompleted(gid, state.checked, { notify: true, failNote: REVERT_NOTE }).then((ok) => {
+        if (!ok)
+          void revertInEditor(plugin, view, file, gid, state.checked, hintLine);
+      });
     });
   });
 }
+async function revertInEditor(plugin, view, file, gid, attempted, hintLine) {
+  plugin.suppressCheckboxSync(gid);
+  if (view.dom.isConnected) {
+    const doc = view.state.doc;
+    const lines = doc.toString().split("\n");
+    const hit = findRevertLine(lines, gid, attempted, hintLine);
+    if (!hit)
+      return;
+    const pos = doc.line(hit.line + 1).from + hit.charIndex;
+    view.dispatch({
+      changes: { from: pos, to: pos + 1, insert: attempted ? " " : "x" },
+      // Keep the revert out of undo history, so undo doesn't re-tick the box.
+      annotations: import_state.Transaction.addToHistory.of(false)
+    });
+    return;
+  }
+  if (file)
+    await revertInFile(plugin, file, gid, attempted, hintLine);
+}
+async function revertInFile(plugin, file, gid, attempted, hintLine) {
+  plugin.suppressCheckboxSync(gid);
+  let changed = false;
+  await plugin.app.vault.process(file, (data) => {
+    const lines = data.split("\n");
+    const hit = findRevertLine(lines, gid, attempted, hintLine);
+    if (!hit)
+      return data;
+    lines[hit.line] = setLineCheckbox(lines[hit.line], hit.charIndex, !attempted);
+    changed = true;
+    return lines.join("\n");
+  });
+  return changed;
+}
 function checkboxSyncPostProcessor(plugin) {
-  return (el, _ctx) => {
+  return (el, ctx) => {
     el.querySelectorAll("li.task-list-item").forEach((li) => {
       const cb = li.querySelector(":scope > input.task-list-item-checkbox");
       const link = Array.from(li.querySelectorAll('a[href*="app.asana.com"]')).find(
@@ -448,11 +520,26 @@ function checkboxSyncPostProcessor(plugin) {
       if (!gid)
         return;
       li.addClass("asana-synced-item");
-      cb.addEventListener("change", () => {
-        if (!plugin.settings.syncCheckboxLines)
+      li.addEventListener("click", (evt) => {
+        var _a, _b;
+        if (evt.target !== cb)
           return;
-        void plugin.setTaskCompleted(gid, cb.checked, { notify: true });
-      });
+        if (!plugin.settings.syncCheckboxLines || plugin.isCheckboxSyncSuppressed(gid))
+          return;
+        const attempted = cb.checked;
+        const hintLine = (_b = (_a = ctx.getSectionInfo(el)) == null ? void 0 : _a.lineStart) != null ? _b : 0;
+        void plugin.setTaskCompleted(gid, attempted, { notify: true, failNote: REVERT_NOTE }).then(async (ok) => {
+          if (ok)
+            return;
+          cb.checked = !attempted;
+          const file = plugin.app.vault.getAbstractFileByPath(ctx.sourcePath);
+          if (!(file instanceof import_obsidian2.TFile))
+            return;
+          if (!await revertInFile(plugin, file, gid, attempted, hintLine)) {
+            window.setTimeout(() => void revertInFile(plugin, file, gid, attempted, hintLine), 600);
+          }
+        });
+      }, true);
     });
   };
 }
@@ -463,12 +550,12 @@ function errorMessage(e) {
 }
 
 // src/modals/CreateTaskModal.ts
-var import_obsidian3 = require("obsidian");
+var import_obsidian4 = require("obsidian");
 
 // src/ui/UserSuggest.ts
-var import_obsidian2 = require("obsidian");
+var import_obsidian3 = require("obsidian");
 var ME = { gid: "me", name: "Me" };
-var UserSuggest = class extends import_obsidian2.AbstractInputSuggest {
+var UserSuggest = class extends import_obsidian3.AbstractInputSuggest {
   constructor(app, input, api, getWorkspace, onPick) {
     super(app, input);
     this.input = input;
@@ -510,7 +597,7 @@ var UserSuggest = class extends import_obsidian2.AbstractInputSuggest {
 };
 
 // src/modals/CreateTaskModal.ts
-var CreateTaskModal = class extends import_obsidian3.Modal {
+var CreateTaskModal = class extends import_obsidian4.Modal {
   constructor(plugin, opts = {}) {
     super(plugin.app);
     this.plugin = plugin;
@@ -554,11 +641,11 @@ var CreateTaskModal = class extends import_obsidian3.Modal {
     });
     notes.value = this.notes;
     notes.addEventListener("input", () => this.notes = notes.value);
-    new import_obsidian3.Setting(contentEl).setName("Due date").addText((t) => {
+    new import_obsidian4.Setting(contentEl).setName("Due date").addText((t) => {
       t.inputEl.type = "date";
       t.setValue(this.dueOn).onChange((v) => this.dueOn = v);
     });
-    new import_obsidian3.Setting(contentEl).setName("Assignee").addText((t) => {
+    new import_obsidian4.Setting(contentEl).setName("Assignee").addText((t) => {
       t.setPlaceholder("Search people\u2026").setValue(this.assigneeLabel);
       t.onChange((v) => {
         const trimmed = v.trim();
@@ -574,14 +661,14 @@ var CreateTaskModal = class extends import_obsidian3.Modal {
         this.assigneeLabel = u.name;
       });
     });
-    new import_obsidian3.Setting(contentEl).setName("Project").addDropdown((d) => {
+    new import_obsidian4.Setting(contentEl).setName("Project").addDropdown((d) => {
       this.projectDropdown = d;
       d.addOption("", "Loading projects\u2026");
       d.onChange((v) => this.projectGid = v);
     });
     const more = contentEl.createEl("details", { cls: "asana-more" });
     more.createEl("summary", { text: "More options" });
-    const wsSetting = new import_obsidian3.Setting(more).setName("Workspace");
+    const wsSetting = new import_obsidian4.Setting(more).setName("Workspace");
     wsSetting.addDropdown((d) => {
       d.addOption(this.workspaceGid, this.plugin.settings.defaultWorkspaceName || this.workspaceGid || "\u2014");
       d.setValue(this.workspaceGid);
@@ -605,10 +692,10 @@ var CreateTaskModal = class extends import_obsidian3.Modal {
       });
     });
     if (this.opts.sourceFile) {
-      new import_obsidian3.Setting(contentEl).setName("Link back to this note").setDesc("Adds an Obsidian link to the task description.").addToggle((t) => t.setValue(this.linkBack).onChange((v) => this.linkBack = v));
+      new import_obsidian4.Setting(contentEl).setName("Link back to this note").setDesc("Adds an Obsidian link to the task description.").addToggle((t) => t.setValue(this.linkBack).onChange((v) => this.linkBack = v));
     }
     if (this.opts.onCreated) {
-      new import_obsidian3.Setting(contentEl).setName("Insert into note as").addDropdown(
+      new import_obsidian4.Setting(contentEl).setName("Insert into note as").addDropdown(
         (d) => d.addOption("link", "Link").addOption("embed", "Embedded card").setValue(this.insertMode).onChange((v) => this.insertMode = v)
       );
     }
@@ -638,7 +725,7 @@ var CreateTaskModal = class extends import_obsidian3.Modal {
       if (this.workspaceGid)
         projects = await this.plugin.api.getProjects(this.workspaceGid);
     } catch (e) {
-      new import_obsidian3.Notice("Couldn't load projects: " + errorMessage(e));
+      new import_obsidian4.Notice("Couldn't load projects: " + errorMessage(e));
     }
     d.selectEl.empty();
     d.addOption("", "No project (My tasks only)");
@@ -665,15 +752,15 @@ var CreateTaskModal = class extends import_obsidian3.Modal {
       return;
     const name = this.name.trim();
     if (!name) {
-      new import_obsidian3.Notice("Give the task a name first.");
+      new import_obsidian4.Notice("Give the task a name first.");
       return;
     }
     if (this.dueOn && !/^\d{4}-\d{2}-\d{2}$/.test(this.dueOn)) {
-      new import_obsidian3.Notice("Due date should look like 2026-07-15.");
+      new import_obsidian4.Notice("Due date should look like 2026-07-15.");
       return;
     }
     if (!this.assigneeGid) {
-      new import_obsidian3.Notice("Pick an assignee from the list, or type \u201Cme\u201D.");
+      new import_obsidian4.Notice("Pick an assignee from the list, or type \u201Cme\u201D.");
       return;
     }
     this.submitting = true;
@@ -688,12 +775,12 @@ var CreateTaskModal = class extends import_obsidian3.Modal {
         projects: this.projectGid ? [this.projectGid] : void 0,
         assignee: this.assigneeGid
       });
-      new import_obsidian3.Notice(`Created \u201C${task.name}\u201D`);
+      new import_obsidian4.Notice(`Created \u201C${task.name}\u201D`);
       this.plugin.events.trigger("tasks-changed");
       (_d = (_c = this.opts).onCreated) == null ? void 0 : _d.call(_c, task, this.insertMode);
       this.close();
     } catch (e) {
-      new import_obsidian3.Notice("Couldn't create the task: " + errorMessage(e));
+      new import_obsidian4.Notice("Couldn't create the task: " + errorMessage(e));
       this.submitting = false;
       (_e = this.createBtn) == null ? void 0 : _e.setText("Create task");
       (_f = this.createBtn) == null ? void 0 : _f.removeAttribute("disabled");
@@ -705,8 +792,8 @@ var CreateTaskModal = class extends import_obsidian3.Modal {
 };
 
 // src/modals/TaskSearchModal.ts
-var import_obsidian4 = require("obsidian");
-var TaskSearchModal = class extends import_obsidian4.SuggestModal {
+var import_obsidian5 = require("obsidian");
+var TaskSearchModal = class extends import_obsidian5.SuggestModal {
   constructor(plugin, onSelect) {
     super(plugin.app);
     this.plugin = plugin;
@@ -748,14 +835,14 @@ var TaskSearchModal = class extends import_obsidian4.SuggestModal {
       return [];
     const ws = this.plugin.settings.defaultWorkspaceGid;
     if (!ws) {
-      new import_obsidian4.Notice("Choose a workspace in the plugin settings first.");
+      new import_obsidian5.Notice("Choose a workspace in the plugin settings first.");
       return [];
     }
     try {
       return await this.plugin.api.searchTasks(ws, q);
     } catch (e) {
       if (token === this.searchToken)
-        new import_obsidian4.Notice("Search failed: " + errorMessage(e));
+        new import_obsidian5.Notice("Search failed: " + errorMessage(e));
       return [];
     }
   }
@@ -781,11 +868,11 @@ var TaskSearchModal = class extends import_obsidian4.SuggestModal {
 };
 
 // src/ui/components.ts
-var import_obsidian5 = require("obsidian");
+var import_obsidian6 = require("obsidian");
 function chip(parent, icon, text, cls = "") {
   const el = parent.createSpan({ cls: ("asana-chip " + cls).trim() });
   if (icon)
-    (0, import_obsidian5.setIcon)(el.createSpan({ cls: "asana-chip-icon" }), icon);
+    (0, import_obsidian6.setIcon)(el.createSpan({ cls: "asana-chip-icon" }), icon);
   el.createSpan({ cls: "asana-chip-text", text });
   return el;
 }
@@ -794,7 +881,7 @@ function dueChip(parent, task, today, withIcon = true) {
     return null;
   const bucket = task.completed ? "done" : dueBucket(task.due_on, today);
   const el = chip(parent, withIcon ? "calendar" : null, formatDue(task.due_on, today), `asana-due is-${bucket}`);
-  (0, import_obsidian5.setTooltip)(el, `Due ${task.due_on}`);
+  (0, import_obsidian6.setTooltip)(el, `Due ${task.due_on}`);
   return el;
 }
 function asanaColorClass(color) {
@@ -815,8 +902,8 @@ function customFieldPill(parent, cf) {
 }
 function iconButton(parent, icon, label, onClick) {
   const btn = parent.createDiv({ cls: "clickable-icon asana-icon-button", attr: { role: "button", tabindex: "0" } });
-  (0, import_obsidian5.setIcon)(btn, icon);
-  (0, import_obsidian5.setTooltip)(btn, label);
+  (0, import_obsidian6.setIcon)(btn, icon);
+  (0, import_obsidian6.setTooltip)(btn, label);
   btn.setAttr("aria-label", label);
   btn.addEventListener("click", (e) => {
     e.preventDefault();
@@ -878,14 +965,14 @@ function renderTaskRow(parent, task, plugin, opts) {
   const meta = row.createDiv({ cls: "asana-row-meta" });
   if (((_b = task.num_subtasks) != null ? _b : 0) > 0) {
     const s = chip(meta, "list-tree", String(task.num_subtasks), "asana-subtle");
-    (0, import_obsidian5.setTooltip)(s, `${task.num_subtasks} subtasks`);
+    (0, import_obsidian6.setTooltip)(s, `${task.num_subtasks} subtasks`);
   }
   dueChip(meta, task, opts.today, false);
   return row;
 }
 function renderError(parent, e, onRetry) {
   const box = parent.createDiv({ cls: "asana-error" });
-  (0, import_obsidian5.setIcon)(box.createSpan({ cls: "asana-error-icon" }), "alert-circle");
+  (0, import_obsidian6.setIcon)(box.createSpan({ cls: "asana-error-icon" }), "alert-circle");
   box.createSpan({ cls: "asana-error-text", text: errorMessage(e) });
   if (onRetry) {
     const b = box.createEl("button", { text: "Retry", cls: "mod-muted" });
@@ -896,7 +983,7 @@ function renderWarnings(parent, warnings) {
   if (!warnings.length)
     return;
   const warn = parent.createDiv({ cls: "asana-warning" });
-  (0, import_obsidian5.setIcon)(warn.createSpan({ cls: "asana-warning-icon" }), "alert-triangle");
+  (0, import_obsidian6.setIcon)(warn.createSpan({ cls: "asana-warning-icon" }), "alert-triangle");
   const list = warn.createDiv();
   for (const w of warnings)
     list.createDiv({ text: w });
@@ -904,7 +991,7 @@ function renderWarnings(parent, warnings) {
 function renderSetupCard(parent, plugin, needsToken) {
   const box = parent.createDiv({ cls: "asana-setup" });
   const head = box.createDiv({ cls: "asana-setup-head" });
-  (0, import_obsidian5.setIcon)(head.createSpan({ cls: "asana-setup-icon" }), "plug");
+  (0, import_obsidian6.setIcon)(head.createSpan({ cls: "asana-setup-icon" }), "plug");
   head.createSpan({ cls: "asana-setup-title", text: "Connect to Asana" });
   box.createDiv({
     cls: "asana-setup-text",
@@ -920,8 +1007,8 @@ function renderSkeleton(parent, rows = 3) {
 }
 
 // src/renderers/AsanaBlock.ts
-var import_obsidian6 = require("obsidian");
-var AsanaBlock = class extends import_obsidian6.MarkdownRenderChild {
+var import_obsidian7 = require("obsidian");
+var AsanaBlock = class extends import_obsidian7.MarkdownRenderChild {
   constructor(containerEl, plugin) {
     super(containerEl);
     this.plugin = plugin;
@@ -930,7 +1017,7 @@ var AsanaBlock = class extends import_obsidian6.MarkdownRenderChild {
   }
   onload() {
     void this.refresh();
-    const later = (0, import_obsidian6.debounce)(() => void this.refresh(), 800, true);
+    const later = (0, import_obsidian7.debounce)(() => void this.refresh(), 800, true);
     this.registerEvent(this.plugin.events.on("tasks-changed", later));
     this.registerEvent(this.plugin.events.on("settings-changed", later));
   }
@@ -1235,8 +1322,8 @@ var TaskListRenderer = class extends AsanaBlock {
 };
 
 // src/settings.ts
-var import_obsidian7 = require("obsidian");
-var AsanaSettingTab = class extends import_obsidian7.PluginSettingTab {
+var import_obsidian8 = require("obsidian");
+var AsanaSettingTab = class extends import_obsidian8.PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     this.plugin = plugin;
@@ -1269,7 +1356,7 @@ var AsanaSettingTab = class extends import_obsidian7.PluginSettingTab {
     const { containerEl } = this;
     const s = this.plugin.settings;
     containerEl.empty();
-    const tokenSetting = new import_obsidian7.Setting(containerEl).setName("Personal access token");
+    const tokenSetting = new import_obsidian8.Setting(containerEl).setName("Personal access token");
     const desc = tokenSetting.descEl;
     desc.appendText("Create one in Asana under ");
     desc.createEl("a", { text: "Developer console \u2192 Personal access tokens", href: "https://app.asana.com/0/my-apps" });
@@ -1289,7 +1376,7 @@ var AsanaSettingTab = class extends import_obsidian7.PluginSettingTab {
         this.plugin.api.clearCache();
         await this.connect();
         if (this.connectedAs)
-          new import_obsidian7.Notice(`Connected to Asana as ${this.connectedAs}`);
+          new import_obsidian8.Notice(`Connected to Asana as ${this.connectedAs}`);
         this.display();
       })
     );
@@ -1306,8 +1393,8 @@ var AsanaSettingTab = class extends import_obsidian7.PluginSettingTab {
       status.setText("Checking connection\u2026");
       void this.connect().then(() => this.display());
     }
-    new import_obsidian7.Setting(containerEl).setName("Defaults").setHeading();
-    new import_obsidian7.Setting(containerEl).setName("Workspace").setDesc("Used by the sidebar, search, and blocks that don't name one.").addDropdown((d) => {
+    new import_obsidian8.Setting(containerEl).setName("Defaults").setHeading();
+    new import_obsidian8.Setting(containerEl).setName("Workspace").setDesc("Used by the sidebar, search, and blocks that don't name one.").addDropdown((d) => {
       var _a;
       const list = (_a = this.workspaces) != null ? _a : s.defaultWorkspaceGid ? [{ gid: s.defaultWorkspaceGid, name: s.defaultWorkspaceName || s.defaultWorkspaceGid }] : [];
       if (!list.length)
@@ -1325,7 +1412,7 @@ var AsanaSettingTab = class extends import_obsidian7.PluginSettingTab {
         this.display();
       });
     });
-    new import_obsidian7.Setting(containerEl).setName("Project for new tasks").setDesc("Pre-selected in the create-task dialog.").addDropdown((d) => {
+    new import_obsidian8.Setting(containerEl).setName("Project for new tasks").setDesc("Pre-selected in the create-task dialog.").addDropdown((d) => {
       d.addOption(s.defaultProjectGid, s.defaultProjectName || (s.defaultProjectGid ? s.defaultProjectGid : "No project"));
       d.setValue(s.defaultProjectGid);
       d.setDisabled(true);
@@ -1338,7 +1425,7 @@ var AsanaSettingTab = class extends import_obsidian7.PluginSettingTab {
       if (this.workspaces && s.defaultWorkspaceGid)
         void this.fillProjects(d);
     });
-    new import_obsidian7.Setting(containerEl).setName("Assignee for new tasks").setDesc("Type a name to search, or \u201Cme\u201D.").addText((t) => {
+    new import_obsidian8.Setting(containerEl).setName("Assignee for new tasks").setDesc("Type a name to search, or \u201Cme\u201D.").addText((t) => {
       t.setPlaceholder("me").setValue(s.defaultAssignee === "me" ? "me" : s.defaultAssignee);
       t.onChange(async (v) => {
         const val = v.trim();
@@ -1352,27 +1439,27 @@ var AsanaSettingTab = class extends import_obsidian7.PluginSettingTab {
         void this.plugin.saveSettings();
       });
     });
-    new import_obsidian7.Setting(containerEl).setName("Behaviour").setHeading();
-    new import_obsidian7.Setting(containerEl).setName("Sync checkboxes in notes").setDesc("Ticking a checklist item that contains an Asana task link completes the task in Asana, and unticking reopens it.").addToggle(
+    new import_obsidian8.Setting(containerEl).setName("Behaviour").setHeading();
+    new import_obsidian8.Setting(containerEl).setName("Sync checkboxes in notes").setDesc("Ticking a checklist item that contains an Asana task link completes the task in Asana, and unticking reopens it. If Asana can't be updated, the checkbox is changed back.").addToggle(
       (t) => t.setValue(s.syncCheckboxLines).onChange(async (v) => {
         s.syncCheckboxLines = v;
         await this.plugin.saveSettings();
       })
     );
-    new import_obsidian7.Setting(containerEl).setName("Link new tasks back to the note").setDesc("When creating a task from a note, add an Obsidian link to the task description by default.").addToggle(
+    new import_obsidian8.Setting(containerEl).setName("Link new tasks back to the note").setDesc("When creating a task from a note, add an Obsidian link to the task description by default.").addToggle(
       (t) => t.setValue(s.linkBackToNote).onChange(async (v) => {
         s.linkBackToNote = v;
         await this.plugin.saveSettings();
       })
     );
-    new import_obsidian7.Setting(containerEl).setName("Display").setHeading();
-    new import_obsidian7.Setting(containerEl).setName("Show recently completed tasks").setDesc("Include tasks completed in the last 14 days in lists and the sidebar. Blocks can override with show-completed.").addToggle(
+    new import_obsidian8.Setting(containerEl).setName("Display").setHeading();
+    new import_obsidian8.Setting(containerEl).setName("Show recently completed tasks").setDesc("Include tasks completed in the last 14 days in lists and the sidebar. Blocks can override with show-completed.").addToggle(
       (t) => t.setValue(s.showCompletedTasks).onChange(async (v) => {
         s.showCompletedTasks = v;
         await this.plugin.saveSettings();
       })
     );
-    new import_obsidian7.Setting(containerEl).setName("Sidebar refresh interval").setDesc("In minutes. 0 turns auto-refresh off.").addText((t) => {
+    new import_obsidian8.Setting(containerEl).setName("Sidebar refresh interval").setDesc("In minutes. 0 turns auto-refresh off.").addText((t) => {
       t.inputEl.type = "number";
       t.inputEl.min = "0";
       t.inputEl.addClass("asana-number-input");
@@ -1384,8 +1471,8 @@ var AsanaSettingTab = class extends import_obsidian7.PluginSettingTab {
         }
       });
     });
-    new import_obsidian7.Setting(containerEl).setName("Support").setHeading();
-    new import_obsidian7.Setting(containerEl).setName("Buy me a coffee").setDesc("Asana Connect is free and built by one person. If it saves you time, a coffee helps keep it going.").addButton(
+    new import_obsidian8.Setting(containerEl).setName("Support").setHeading();
+    new import_obsidian8.Setting(containerEl).setName("Buy me a coffee").setDesc("Asana Connect is free and built by one person. If it saves you time, a coffee helps keep it going.").addButton(
       (btn) => btn.setButtonText("Buy me a coffee").onClick(() => {
         window.open("https://buymeacoffee.com/notenerd", "_blank");
       })
@@ -1423,7 +1510,7 @@ var DEFAULT_SETTINGS = {
 };
 
 // src/views/TaskListView.ts
-var import_obsidian8 = require("obsidian");
+var import_obsidian9 = require("obsidian");
 var ASANA_TASK_VIEW_TYPE = "asana-task-view";
 var SECTIONS = [
   { key: "overdue", title: "Overdue" },
@@ -1431,7 +1518,7 @@ var SECTIONS = [
   { key: "upcoming", title: "Upcoming" },
   { key: "none", title: "No due date" }
 ];
-var AsanaTaskView = class extends import_obsidian8.ItemView {
+var AsanaTaskView = class extends import_obsidian9.ItemView {
   constructor(leaf, plugin) {
     super(leaf);
     this.plugin = plugin;
@@ -1462,7 +1549,7 @@ var AsanaTaskView = class extends import_obsidian8.ItemView {
       void this.refresh();
     });
     this.body = this.contentEl.createDiv({ cls: "asana-sidebar-body" });
-    const later = (0, import_obsidian8.debounce)(() => void this.refresh(), 800, true);
+    const later = (0, import_obsidian9.debounce)(() => void this.refresh(), 800, true);
     this.registerEvent(this.plugin.events.on("tasks-changed", later));
     this.registerEvent(
       this.plugin.events.on("settings-changed", () => {
@@ -1557,6 +1644,7 @@ var AsanaTaskView = class extends import_obsidian8.ItemView {
 // src/main.ts
 var SECRET_ID = "asana-connect-pat";
 var DEDUPE_MS = 2e3;
+var SUPPRESS_MS = 3e3;
 function linkLabel(name) {
   return name.replace(/([[\]\\])/g, "\\$1");
 }
@@ -1566,12 +1654,13 @@ function taskLink(task) {
 function taskEmbed(task) {
   return "```asana-task\n" + task.gid + "\n```\n";
 }
-var AsanaPlugin = class extends import_obsidian9.Plugin {
+var AsanaPlugin = class extends import_obsidian10.Plugin {
   constructor() {
     super(...arguments);
     /** "tasks-changed" after any write; "settings-changed" after settings are saved. */
-    this.events = new import_obsidian9.Events();
+    this.events = new import_obsidian10.Events();
     this.recentToggles = /* @__PURE__ */ new Map();
+    this.suppressedSync = /* @__PURE__ */ new Map();
   }
   /** SecretStorage only exists on Obsidian 1.11.4+, so it is feature-detected. */
   get secrets() {
@@ -1666,7 +1755,7 @@ var AsanaPlugin = class extends import_obsidian9.Plugin {
       name: "Link this note to a task",
       checkCallback: (checking) => {
         var _a;
-        const file = (_a = this.app.workspace.getActiveViewOfType(import_obsidian9.MarkdownView)) == null ? void 0 : _a.file;
+        const file = (_a = this.app.workspace.getActiveViewOfType(import_obsidian10.MarkdownView)) == null ? void 0 : _a.file;
         if (!file)
           return false;
         if (!checking) {
@@ -1677,7 +1766,7 @@ var AsanaPlugin = class extends import_obsidian9.Plugin {
               fm["asana-task-name"] = task.name;
               fm["asana-task-completed"] = task.completed;
             });
-            new import_obsidian9.Notice(`Linked this note to \u201C${task.name}\u201D`);
+            new import_obsidian10.Notice(`Linked this note to \u201C${task.name}\u201D`);
           }).open();
         }
         return true;
@@ -1754,14 +1843,31 @@ var AsanaPlugin = class extends import_obsidian9.Plugin {
     try {
       const task = await this.api.setCompleted(gid, completed);
       if (opts.notify)
-        new import_obsidian9.Notice(`${completed ? "Completed" : "Reopened"} \u201C${task.name}\u201D in Asana`);
+        new import_obsidian10.Notice(`${completed ? "Completed" : "Reopened"} \u201C${task.name}\u201D in Asana`);
       this.events.trigger("tasks-changed", gid);
       return true;
     } catch (e) {
       this.recentToggles.delete(key);
-      new import_obsidian9.Notice(`Couldn't ${completed ? "complete" : "reopen"} the task: ${errorMessage(e)}`);
+      const note = opts.failNote ? ` ${opts.failNote}` : "";
+      new import_obsidian10.Notice(`Couldn't ${completed ? "complete" : "reopen"} the task: ${errorMessage(e)}${note}`);
       return false;
     }
+  }
+  /**
+   * Checkbox sync ignores a task for a short while after we revert its checkbox, so
+   * the revert itself (or its echo in other panes) isn't sent back to Asana.
+   */
+  suppressCheckboxSync(gid) {
+    this.suppressedSync.set(gid, Date.now());
+  }
+  isCheckboxSyncSuppressed(gid) {
+    const at = this.suppressedSync.get(gid);
+    if (at === void 0)
+      return false;
+    if (Date.now() - at < SUPPRESS_MS)
+      return true;
+    this.suppressedSync.delete(gid);
+    return false;
   }
   async toggleTaskOnLine(editor) {
     const lineNo = editor.getCursor().line;
@@ -1769,7 +1875,7 @@ var AsanaPlugin = class extends import_obsidian9.Plugin {
     const url = findAsanaUrl(line);
     const gid = url && resolveGid(url);
     if (!gid) {
-      new import_obsidian9.Notice("There's no Asana task link on this line.");
+      new import_obsidian10.Notice("There's no Asana task link on this line.");
       return;
     }
     const box = lineCheckboxState(line);
@@ -1784,7 +1890,7 @@ var AsanaPlugin = class extends import_obsidian9.Plugin {
       const task = await this.api.getTask(gid);
       await this.setTaskCompleted(gid, !task.completed, { notify: true });
     } catch (e) {
-      new import_obsidian9.Notice("Couldn't load the task: " + errorMessage(e));
+      new import_obsidian10.Notice("Couldn't load the task: " + errorMessage(e));
     }
   }
   async syncLinkedTask(file, gid) {
@@ -1799,9 +1905,9 @@ var AsanaPlugin = class extends import_obsidian9.Plugin {
         f["asana-due-on"] = (_a = task.due_on) != null ? _a : "";
         f["asana-assignee"] = (_c = (_b = task.assignee) == null ? void 0 : _b.name) != null ? _c : "";
       });
-      new import_obsidian9.Notice(`Synced \u201C${task.name}\u201D (${task.completed ? "completed" : "open"})`);
+      new import_obsidian10.Notice(`Synced \u201C${task.name}\u201D (${task.completed ? "completed" : "open"})`);
     } catch (e) {
-      new import_obsidian9.Notice("Sync failed: " + errorMessage(e));
+      new import_obsidian10.Notice("Sync failed: " + errorMessage(e));
     }
   }
   async setLinkedTaskCompleted(file, gid, completed) {

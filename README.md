@@ -97,7 +97,7 @@ Any checklist line with an Asana task link stays in sync:
 - [ ] [Draft launch email](https://app.asana.com/0/123/456)
 ```
 
-Ticking the box (in Live Preview or Reading view) completes the task in Asana; unticking reopens it. **Complete or reopen the task linked on this line** does the same from the keyboard (bind it to a hotkey). Turn this off in settings if you don't want it.
+Ticking the box (in Live Preview or Reading view) completes the task in Asana; unticking reopens it. If Asana can't be updated (for example you're offline), the checkbox is changed back so your note always matches Asana. Changes that arrive from outside the editor, such as Obsidian Sync or git, are left alone. **Complete or reopen the task linked on this line** does the same from the keyboard (bind it to a hotkey). Turn this off in settings if you don't want it.
 
 ### 7. Note ↔ task linking (properties)
 

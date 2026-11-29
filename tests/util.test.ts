@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { addDays, dueBucket, formatDue, localToday, parseISODate } from "../src/util/dates";
-import { findAsanaUrl, lineCheckboxState, parseListOptions, resolveGid } from "../src/util/parse";
+import { findAsanaUrl, findRevertLine, lineCheckboxState, parseListOptions, resolveGid, setLineCheckbox } from "../src/util/parse";
 import { applyListOptions, groupByDue } from "../src/util/filter";
 import type { AsanaTask } from "../src/types";
 
@@ -174,5 +174,36 @@ describe("applyListOptions", () => {
     expect(g.today.map((t) => t.gid)).toEqual(["d", "e"]);
     expect(g.upcoming.map((t) => t.gid)).toEqual(["a"]);
     expect(g.none.map((t) => t.gid)).toEqual(["c"]);
+  });
+});
+
+describe("reverting a failed checkbox sync", () => {
+  const url = (gid: string) => `https://app.asana.com/0/1/${gid}`;
+  const note = [
+    "# Plan",
+    `- [x] [Ship it](${url("222222222")})`,
+    "- [x] unrelated item",
+    `- [ ] [Other task](${url("333333333")})`,
+    `- [x] [Ship it again](${url("222222222")})`,
+  ];
+
+  it("reverts the line where the change happened", () => {
+    expect(findRevertLine(note, "222222222", true, 1)).toEqual({ line: 1, charIndex: 3 });
+  });
+
+  it("finds the nearest matching line when lines moved", () => {
+    // Hint points at line 2 (a line was inserted above); nearest match is line 1.
+    expect(findRevertLine(note, "222222222", true, 2)).toEqual({ line: 1, charIndex: 3 });
+    expect(findRevertLine(note, "222222222", true, 4)).toEqual({ line: 4, charIndex: 3 });
+  });
+
+  it("ignores lines already in the other state or linking other tasks", () => {
+    expect(findRevertLine(note, "333333333", true, 3)).toBeNull();
+    expect(findRevertLine(note, "999999999", true, 1)).toBeNull();
+  });
+
+  it("flips the checkbox character only", () => {
+    expect(setLineCheckbox(note[1], 3, false)).toBe(`- [ ] [Ship it](${url("222222222")})`);
+    expect(setLineCheckbox(note[3], 3, true)).toBe(`- [x] [Other task](${url("333333333")})`);
   });
 });

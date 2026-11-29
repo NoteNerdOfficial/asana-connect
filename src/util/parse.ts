@@ -140,3 +140,39 @@ export function lineCheckboxState(line: string): { checked: boolean; charIndex: 
   if (!m) return null;
   return { checked: m[2] !== " ", charIndex: m[1].length };
 }
+
+/**
+ * Finds the checklist line to revert after a failed sync: a task line that links to
+ * `gid` and is still in the state we tried to sync. Prefers `hintLine` (where the
+ * change happened), then the nearest matching line, so edits elsewhere in the note
+ * between the click and the failure don't send the revert to the wrong place.
+ * Returns the line index and the index of the checkbox character, or null.
+ */
+export function findRevertLine(
+  lines: string[],
+  gid: string,
+  checked: boolean,
+  hintLine: number
+): { line: number; charIndex: number } | null {
+  const matches = (i: number) => {
+    const text = lines[i];
+    if (text === undefined) return null;
+    const state = lineCheckboxState(text);
+    if (!state || state.checked !== checked) return null;
+    const url = findAsanaUrl(text);
+    if (!url || resolveGid(url) !== gid) return null;
+    return { line: i, charIndex: state.charIndex };
+  };
+  const hit = matches(hintLine);
+  if (hit) return hit;
+  for (let d = 1; d < lines.length; d++) {
+    const found = matches(hintLine - d) ?? matches(hintLine + d);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** Returns `line` with its checkbox set to the given state. */
+export function setLineCheckbox(line: string, charIndex: number, checked: boolean): string {
+  return line.slice(0, charIndex) + (checked ? "x" : " ") + line.slice(charIndex + 1);
+}
