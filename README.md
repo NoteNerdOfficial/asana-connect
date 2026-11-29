@@ -4,7 +4,7 @@
 
 Embed, create, search, and sync Asana tasks directly inside Obsidian. Works with any Asana workspace or project, on free and paid plans.
 
-![Asana Connect overview — task embed, task list block, and My Tasks sidebar in one note](screenshots/overview.png)
+![A note with an embedded Asana task, a "This week" task list and synced checklist items, next to the My tasks sidebar grouped into Overdue, Today, Upcoming and No due date](screenshots/overview.png)
 
 ## Setup
 
@@ -28,9 +28,11 @@ https://app.asana.com/1/123/project/456/task/789
 
 Shows the task name with a checkbox (complete/reopen), assignee, relative due date (overdue in red, today highlighted), projects, tags, coloured custom fields, the description (with *Show more*), and an expandable subtask list.
 
-| Task connected in Obsidian from Asana                               |
-| ------------------------------------------------------------------- |
-| ![Task embed showing an open task](screenshots/task-embed-open.png) |
+![Task embed showing assignee, due date, project, tag, coloured custom fields, description and an expanded subtask list](screenshots/task-embed-open.png)
+
+Completed tasks are dimmed and struck through:
+
+![Completed task embed](screenshots/task-embed-completed.png)
 
 ### 2. Task list block
 
@@ -67,9 +69,7 @@ show-completed: true
 
 Typos are reported inside the block instead of being silently ignored. Each list has **+** (create a task, pre-set to the block's project) and refresh buttons.
 
-| Asana list block                                                                                                         |
-| ------------------------------------------------------------------------------------------------------------------------ |
-| ![Task list block with a custom title, showing open tasks with due dates and assignees](screenshots/task-list-block.png) |
+![Task list block titled "This week", showing tasks with their project and relative due dates](screenshots/task-list-block.png)
 
 ### 3. My tasks sidebar
 
@@ -83,13 +83,7 @@ When you create a task from a note, *Link back to this note* adds an `obsidian:/
 
 **Create task from selection and insert it** uses the selected text as the task name and replaces it with a link or an embedded card.
 
-| Create Task in Obsidian                                                                                                        |
-| ------------------------------------------------------------------------------------------------------------------------------ |
-| ![Create Asana Task modal](screenshots/create-task-modal.png) |
-
-| Task created in Asana from Obsidian                                                                    |
-| ------------------------------------------------------------------------------------------------------ |
-| ![Asana task list after — the new task created from Obsidian now appears](screenshots/asana-after.png) |
+![Create task dialog with a name, description, date picker, assignee, project dropdown and the link-back option](screenshots/create-task-modal.png)
 
 ### 5. Search and insert
 
