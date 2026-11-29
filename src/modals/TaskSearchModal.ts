@@ -1,58 +1,70 @@
-import { App, Notice, SuggestModal } from "obsidian";
-import { AsanaAPI } from "../api";
+import { Notice, SuggestModal } from "obsidian";
+import type AsanaPlugin from "../main";
+import { AsanaTask } from "../types";
+import { formatDue, localToday } from "../util/dates";
 import { errorMessage } from "../errors";
-import { AsanaPluginSettings, AsanaTask } from "../types";
 
 export class TaskSearchModal extends SuggestModal<AsanaTask> {
-  private tasks: AsanaTask[] = [];
+  private myTasks: AsanaTask[] | null = null;
   private searchToken = 0;
 
-  constructor(
-    app: App,
-    private settings: AsanaPluginSettings,
-    private onSelect: (task: AsanaTask) => void | Promise<void>
-  ) {
-    super(app);
+  constructor(private plugin: AsanaPlugin, private onSelect: (task: AsanaTask) => void | Promise<void>) {
+    super(plugin.app);
     this.setPlaceholder("Search Asana tasks…");
+    this.setInstructions([
+      { command: "↑↓", purpose: "to navigate" },
+      { command: "↵", purpose: "to choose" },
+      { command: "esc", purpose: "to dismiss" },
+    ]);
+    this.emptyStateText = "No matching tasks.";
     void this.preload();
   }
 
-  async preload() {
+  private async preload() {
+    const ws = this.plugin.settings.defaultWorkspaceGid;
+    if (!ws) return;
     try {
-      const api = new AsanaAPI(this.settings.pat);
-      this.tasks = await api.getMyTasks(this.settings.defaultWorkspaceGid);
-    } catch (e) {
-      // getSuggestions falls back to an empty list until the user types a query
+      this.myTasks = await this.plugin.api.getMyTasks(ws);
+      // Re-run suggestions so the preloaded list appears without typing.
+      if (!this.inputEl.value.trim()) this.inputEl.dispatchEvent(new Event("input"));
+    } catch {
+      this.myTasks = [];
     }
   }
 
   async getSuggestions(query: string): Promise<AsanaTask[]> {
-    const trimmed = query.trim();
-    if (trimmed.length < 2) {
-      return this.tasks;
+    const q = query.trim();
+    if (q.length < 2) {
+      if (!q || !this.myTasks) return this.myTasks ?? [];
+      return this.myTasks.filter((t) => t.name.toLowerCase().includes(q.toLowerCase()));
     }
 
-    // debounce: wait, then bail if a newer keystroke has already superseded this one
     const token = ++this.searchToken;
-    await new Promise((resolve) => window.setTimeout(resolve, 400));
-    if (token !== this.searchToken) {
+    await new Promise((r) => window.setTimeout(r, 250));
+    if (token !== this.searchToken) return [];
+
+    const ws = this.plugin.settings.defaultWorkspaceGid;
+    if (!ws) {
+      new Notice("Choose a workspace in the plugin settings first.");
       return [];
     }
-
     try {
-      const api = new AsanaAPI(this.settings.pat);
-      return await api.searchTasks(this.settings.defaultWorkspaceGid, trimmed);
+      return await this.plugin.api.searchTasks(ws, q);
     } catch (e) {
-      new Notice("Search failed: " + errorMessage(e));
+      if (token === this.searchToken) new Notice("Search failed: " + errorMessage(e));
       return [];
     }
   }
 
   renderSuggestion(task: AsanaTask, el: HTMLElement) {
-    el.createEl("div", { text: task.name });
-    if (task.projects.length > 0) {
-      el.createEl("small", { text: task.projects.map((p) => p.name).join(", ") });
-    }
+    el.addClass("asana-suggestion");
+    if (task.completed) el.addClass("is-complete");
+    el.createDiv({ cls: "asana-suggestion-title", text: task.name });
+    const parts: string[] = [];
+    if (task.projects?.length) parts.push(task.projects.map((p) => p.name).join(", "));
+    if (task.due_on) parts.push("Due " + formatDue(task.due_on, localToday()));
+    if (task.completed) parts.push("Completed");
+    if (parts.length) el.createEl("small", { text: parts.join(" · ") });
   }
 
   onChooseSuggestion(task: AsanaTask) {

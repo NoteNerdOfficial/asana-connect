@@ -1,146 +1,200 @@
-import { MarkdownView, Notice, Plugin, TFile } from "obsidian";
+import { Editor, Events, MarkdownView, Notice, Plugin, TFile } from "obsidian";
 import { AsanaAPI } from "./api";
+import { checkboxSyncExtension, checkboxSyncPostProcessor } from "./checkboxSync";
 import { errorMessage } from "./errors";
-import { AsanaSettingTab } from "./settings";
-import { AsanaFrontmatter, AsanaPluginSettings, DEFAULT_SETTINGS } from "./types";
+import { CreateTaskModal, InsertMode } from "./modals/CreateTaskModal";
+import { TaskSearchModal } from "./modals/TaskSearchModal";
 import { TaskEmbedRenderer } from "./renderers/TaskEmbedRenderer";
 import { TaskListRenderer } from "./renderers/TaskListRenderer";
-import { CreateTaskModal } from "./modals/CreateTaskModal";
-import { TaskSearchModal } from "./modals/TaskSearchModal";
+import { AsanaSettingTab } from "./settings";
+import { AsanaFrontmatter, AsanaPluginSettings, AsanaTask, DEFAULT_SETTINGS } from "./types";
+import { findAsanaUrl, lineCheckboxState, resolveGid } from "./util/parse";
 import { ASANA_TASK_VIEW_TYPE, AsanaTaskView } from "./views/TaskListView";
+
+interface SecretStore {
+  getSecret(id: string): string | null;
+  setSecret(id: string, secret: string): void;
+}
+
+const SECRET_ID = "asana-connect-pat";
+const DEDUPE_MS = 2000;
+
+/** Escapes characters that would break a markdown link label. */
+function linkLabel(name: string): string {
+  return name.replace(/([[\]\\])/g, "\\$1");
+}
+
+export function taskLink(task: AsanaTask): string {
+  return `[${linkLabel(task.name)}](${task.permalink_url})`;
+}
+
+export function taskEmbed(task: AsanaTask): string {
+  return "```asana-task\n" + task.gid + "\n```\n";
+}
 
 export default class AsanaPlugin extends Plugin {
   settings: AsanaPluginSettings;
+  api: AsanaAPI;
+  /** "tasks-changed" after any write; "settings-changed" after settings are saved. */
+  events = new Events();
+  private recentToggles = new Map<string, number>();
+
+  /** SecretStorage only exists on Obsidian 1.11.4+, so it is feature-detected. */
+  private get secrets(): SecretStore | undefined {
+    return (this.app as unknown as { secretStorage?: SecretStore }).secretStorage;
+  }
+
+  get usesSecretStorage(): boolean {
+    return !!this.secrets;
+  }
+
+  getToken(): string {
+    const secrets = this.secrets;
+    if (secrets) return secrets.getSecret(SECRET_ID) ?? "";
+    return this.settings.pat;
+  }
+
+  async setToken(token: string) {
+    const secrets = this.secrets;
+    if (secrets) {
+      secrets.setSecret(SECRET_ID, token);
+      this.settings.pat = "";
+    } else {
+      this.settings.pat = token;
+    }
+    await this.saveSettings();
+  }
 
   async onload() {
     await this.loadSettings();
+    this.api = new AsanaAPI(() => this.getToken());
 
-    this.registerView(ASANA_TASK_VIEW_TYPE, (leaf) => {
-      return new AsanaTaskView(leaf, () => this.settings);
-    });
+    // Move a legacy plain-text token into secure storage.
+    if (this.usesSecretStorage && this.settings.pat) await this.setToken(this.settings.pat);
+
+    this.registerView(ASANA_TASK_VIEW_TYPE, (leaf) => new AsanaTaskView(leaf, this));
 
     this.registerMarkdownCodeBlockProcessor("asana-task", (source, el, ctx) => {
-      const renderer = new TaskEmbedRenderer(el, source, this.settings);
-      ctx.addChild(renderer);
+      ctx.addChild(new TaskEmbedRenderer(el, source, this));
     });
-
     this.registerMarkdownCodeBlockProcessor("asana-tasks", (source, el, ctx) => {
-      const renderer = new TaskListRenderer(el, source, this.settings);
-      ctx.addChild(renderer);
+      ctx.addChild(new TaskListRenderer(el, source, this));
     });
 
+    this.registerEditorExtension(checkboxSyncExtension(this));
+    this.registerMarkdownPostProcessor(checkboxSyncPostProcessor(this));
+
+    this.registerCommands();
+
+    this.addRibbonIcon("check-square", "Open Asana tasks", () => void this.activateSidebar());
+    this.addSettingTab(new AsanaSettingTab(this.app, this));
+  }
+
+  private registerCommands() {
     this.addCommand({
       id: "open-task-sidebar",
-      name: "Open My Tasks sidebar",
-      callback: () => this.activateSidebar(),
+      name: "Open my tasks sidebar",
+      callback: () => void this.activateSidebar(),
     });
 
     this.addCommand({
       id: "create-task",
-      name: "Create Asana task",
+      name: "Create task",
       callback: () => {
-        new CreateTaskModal(this.app, this.settings).open();
+        new CreateTaskModal(this, { sourceFile: this.app.workspace.getActiveFile() }).open();
       },
     });
 
     this.addCommand({
       id: "create-task-from-selection",
-      name: "Create Asana task from selection and insert link",
-      editorCallback: (editor) => {
+      name: "Create task from selection and insert it",
+      editorCallback: (editor, ctx) => {
         const selection = editor.getSelection().trim();
-        const modal = new CreateTaskModal(this.app, this.settings, (url, name) => {
-          const link = `[${name}](${url})`;
-          if (selection) {
-            editor.replaceSelection(link);
-          } else {
-            editor.replaceRange(link, editor.getCursor());
-          }
+        const modal = new CreateTaskModal(this, {
+          sourceFile: ctx.file,
+          onCreated: (task, mode) => this.insertTask(editor, task, mode, !!selection),
         });
-        if (selection) {
-          modal.name = selection;
-        }
+        if (selection) modal.name = selection.replace(/^\s*(?:[-*+]\s+(?:\[.\]\s+)?)?/, "");
         modal.open();
       },
     });
 
     this.addCommand({
       id: "search-and-insert-task",
-      name: "Search Asana tasks and insert link",
+      name: "Search tasks and insert link",
       editorCallback: (editor) => {
-        new TaskSearchModal(this.app, this.settings, (task) => {
-          const link = `[${task.name}](${task.permalink_url})`;
-          editor.replaceRange(link, editor.getCursor());
-        }).open();
+        new TaskSearchModal(this, (task) => this.insertTask(editor, task, "link", false)).open();
       },
     });
 
     this.addCommand({
       id: "search-and-embed-task",
-      name: "Search Asana tasks and embed block",
+      name: "Search tasks and insert embedded card",
       editorCallback: (editor) => {
-        new TaskSearchModal(this.app, this.settings, (task) => {
-          const block = `\`\`\`asana-task\n${task.gid}\n\`\`\`\n`;
-          editor.replaceRange(block, editor.getCursor());
-        }).open();
+        new TaskSearchModal(this, (task) => this.insertTask(editor, task, "embed", false)).open();
       },
+    });
+
+    this.addCommand({
+      id: "toggle-task-on-line",
+      name: "Complete or reopen the task linked on this line",
+      editorCallback: (editor) => void this.toggleTaskOnLine(editor),
     });
 
     this.addCommand({
       id: "link-note-to-task",
-      name: "Link this note to an Asana task",
+      name: "Link this note to a task",
       checkCallback: (checking) => {
-        const view = this.app.workspace.getActiveViewOfType(MarkdownView);
-        if (!view) return false;
-        if (checking) return true;
-        new TaskSearchModal(this.app, this.settings, async (task) => {
-          const file = view.file;
-          if (!file) return;
-          await this.app.fileManager.processFrontMatter(file, (fm: AsanaFrontmatter) => {
-            fm["asana-task-gid"] = task.gid;
-            fm["asana-task-url"] = task.permalink_url;
-            fm["asana-task-name"] = task.name;
-          });
-          new Notice(`Note linked to: ${task.name}`);
-        }).open();
+        const file = this.app.workspace.getActiveViewOfType(MarkdownView)?.file;
+        if (!file) return false;
+        if (!checking) {
+          new TaskSearchModal(this, async (task) => {
+            await this.app.fileManager.processFrontMatter(file, (fm: AsanaFrontmatter) => {
+              fm["asana-task-gid"] = task.gid;
+              fm["asana-task-url"] = task.permalink_url;
+              fm["asana-task-name"] = task.name;
+              fm["asana-task-completed"] = task.completed;
+            });
+            new Notice(`Linked this note to “${task.name}”`);
+          }).open();
+        }
         return true;
       },
     });
 
-    this.addCommand({
-      id: "sync-linked-task",
-      name: "Sync linked Asana task status",
-      checkCallback: (checking) => {
-        const view = this.app.workspace.getActiveViewOfType(MarkdownView);
-        if (!view?.file) return false;
-        if (checking) return true;
-        void this.syncLinkedTask(view.file);
-        return true;
-      },
-    });
+    const linkedCommand = (id: string, name: string, run: (file: TFile, gid: string) => Promise<void>) =>
+      this.addCommand({
+        id,
+        name,
+        checkCallback: (checking) => {
+          const file = this.app.workspace.getActiveFile();
+          const gid = file && this.linkedGid(file);
+          if (!file || !gid) return false;
+          if (!checking) void run(file, gid);
+          return true;
+        },
+      });
 
-    this.addCommand({
-      id: "complete-linked-task",
-      name: "Complete linked Asana task",
-      checkCallback: (checking) => {
-        const view = this.app.workspace.getActiveViewOfType(MarkdownView);
-        if (!view?.file) return false;
-        if (checking) return true;
-        void this.toggleLinkedTaskComplete(view.file, true);
-        return true;
-      },
-    });
+    linkedCommand("sync-linked-task", "Sync linked task into note properties", (f, gid) => this.syncLinkedTask(f, gid));
+    linkedCommand("complete-linked-task", "Complete linked task", (f, gid) => this.setLinkedTaskCompleted(f, gid, true));
+    linkedCommand("reopen-linked-task", "Reopen linked task", (f, gid) => this.setLinkedTaskCompleted(f, gid, false));
+  }
 
-    this.addRibbonIcon("check-square", "Asana Tasks", () => {
-      void this.activateSidebar();
-    });
+  private insertTask(editor: Editor, task: AsanaTask, mode: InsertMode, replaceSelection: boolean) {
+    let text = mode === "embed" ? taskEmbed(task) : taskLink(task);
+    if (mode === "embed") {
+      // Code blocks must start on their own line.
+      const cur = editor.getCursor("from");
+      if (cur.ch > 0) text = "\n" + text;
+    }
+    if (replaceSelection) editor.replaceSelection(text);
+    else editor.replaceRange(text, editor.getCursor());
+  }
 
-    this.addSettingTab(new AsanaSettingTab(this.app, this));
-
-    this.app.workspace.onLayoutReady(() => {
-      if (this.settings.pat && this.settings.defaultWorkspaceGid) {
-        void this.activateSidebar();
-      }
-    });
+  private linkedGid(file: TFile): string | null {
+    const fm = this.app.metadataCache.getFileCache(file)?.frontmatter as AsanaFrontmatter | undefined;
+    const raw = fm?.["asana-task-gid"] ?? fm?.["asana-task-url"];
+    return raw ? resolveGid(String(raw)) : null;
   }
 
   async loadSettings() {
@@ -150,6 +204,13 @@ export default class AsanaPlugin extends Plugin {
 
   async saveSettings() {
     await this.saveData(this.settings);
+    this.events.trigger("settings-changed");
+  }
+
+  openSettings() {
+    const setting = (this.app as unknown as { setting?: { open(): void; openTabById(id: string): void } }).setting;
+    setting?.open();
+    setting?.openTabById(this.manifest.id);
   }
 
   async activateSidebar() {
@@ -162,44 +223,74 @@ export default class AsanaPlugin extends Plugin {
     await workspace.revealLeaf(leaf);
   }
 
-  async syncLinkedTask(file: TFile) {
-    const fm = this.app.metadataCache.getFileCache(file)?.frontmatter;
-    const gid = fm?.["asana-task-gid"] as string | undefined;
+  /**
+   * Single entry point for completing/reopening. Returns true on success. Shows a
+   * notice on failure, and broadcasts "tasks-changed" so every view refreshes.
+   */
+  async setTaskCompleted(gid: string, completed: boolean, opts: { notify?: boolean } = {}): Promise<boolean> {
+    const key = `${gid}:${completed}`;
+    const last = this.recentToggles.get(key);
+    if (last && Date.now() - last < DEDUPE_MS) return true;
+    this.recentToggles.set(key, Date.now());
+    try {
+      const task = await this.api.setCompleted(gid, completed);
+      if (opts.notify) new Notice(`${completed ? "Completed" : "Reopened"} “${task.name}” in Asana`);
+      this.events.trigger("tasks-changed", gid);
+      return true;
+    } catch (e) {
+      this.recentToggles.delete(key);
+      new Notice(`Couldn't ${completed ? "complete" : "reopen"} the task: ${errorMessage(e)}`);
+      return false;
+    }
+  }
+
+  private async toggleTaskOnLine(editor: Editor) {
+    const lineNo = editor.getCursor().line;
+    const line = editor.getLine(lineNo);
+    const url = findAsanaUrl(line);
+    const gid = url && resolveGid(url);
     if (!gid) {
-      new Notice("No Asana task linked to this note. Use 'Link this note to an Asana task' first.");
+      new Notice("There's no Asana task link on this line.");
+      return;
+    }
+    const box = lineCheckboxState(line);
+    if (box) {
+      // Flip the checkbox; the editor extension mirrors it to Asana when sync is on.
+      const ch = box.checked ? " " : "x";
+      editor.replaceRange(ch, { line: lineNo, ch: box.charIndex }, { line: lineNo, ch: box.charIndex + 1 });
+      if (!this.settings.syncCheckboxLines) await this.setTaskCompleted(gid, !box.checked, { notify: true });
       return;
     }
     try {
-      const api = new AsanaAPI(this.settings.pat);
-      const task = await api.getTask(gid);
+      const task = await this.api.getTask(gid);
+      await this.setTaskCompleted(gid, !task.completed, { notify: true });
+    } catch (e) {
+      new Notice("Couldn't load the task: " + errorMessage(e));
+    }
+  }
+
+  async syncLinkedTask(file: TFile, gid: string) {
+    try {
+      this.api.clearCache();
+      const task = await this.api.getTask(gid);
       await this.app.fileManager.processFrontMatter(file, (f: AsanaFrontmatter) => {
         f["asana-task-completed"] = task.completed;
         f["asana-task-name"] = task.name;
+        f["asana-task-url"] = task.permalink_url;
         f["asana-due-on"] = task.due_on ?? "";
         f["asana-assignee"] = task.assignee?.name ?? "";
       });
-      new Notice(`Synced: ${task.name} (${task.completed ? "completed" : "open"})`);
+      new Notice(`Synced “${task.name}” (${task.completed ? "completed" : "open"})`);
     } catch (e) {
       new Notice("Sync failed: " + errorMessage(e));
     }
   }
 
-  async toggleLinkedTaskComplete(file: TFile, complete: boolean) {
-    const fm = this.app.metadataCache.getFileCache(file)?.frontmatter;
-    const gid = fm?.["asana-task-gid"] as string | undefined;
-    if (!gid) {
-      new Notice("No Asana task linked to this note.");
-      return;
-    }
-    try {
-      const api = new AsanaAPI(this.settings.pat);
-      const task = complete ? await api.completeTask(gid) : await api.uncompleteTask(gid);
+  async setLinkedTaskCompleted(file: TFile, gid: string, completed: boolean) {
+    if (await this.setTaskCompleted(gid, completed, { notify: true })) {
       await this.app.fileManager.processFrontMatter(file, (f: AsanaFrontmatter) => {
-        f["asana-task-completed"] = task.completed;
+        f["asana-task-completed"] = completed;
       });
-      new Notice(`Task marked ${task.completed ? "open" : "complete"}: ${task.name}`);
-    } catch (e) {
-      new Notice("Failed: " + errorMessage(e));
     }
   }
 }

@@ -1,310 +1,559 @@
-/* — Asana Plugin Styles */
+/* Asana Connect — built on Obsidian theme variables so it follows any theme. */
 
-/* Task embed */
-.asana-task-embed {
+/* ── Cards (embed + list block) ───────────────────────────── */
+.asana-card {
   border: 1px solid var(--background-modifier-border);
-  border-radius: 8px;
-  padding: 12px 14px;
-  margin: 8px 0;
-  background: var(--background-secondary);
+  border-radius: var(--radius-m);
+  background: var(--background-primary-alt);
+  padding: var(--size-4-3) var(--size-4-4);
+  margin: var(--size-4-1) 0;
+  transition: opacity 150ms ease;
 }
 
-.asana-task-header {
+.asana-card-header {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+  margin-bottom: var(--size-4-2);
+}
+
+.asana-card-title {
+  font-size: var(--font-ui-small);
+  font-weight: var(--font-semibold);
+  color: var(--text-normal);
+}
+
+.asana-count {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.asana-card-actions {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.asana-icon-button {
+  --icon-size: var(--icon-s);
+  padding: var(--size-2-2);
+}
+
+.asana-is-refreshing > * {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+/* ── Single-task embed ────────────────────────────────────── */
+.asana-embed-header {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: var(--size-4-2);
 }
 
-.asana-task-checkbox {
-  margin-top: 3px;
-  flex-shrink: 0;
-  cursor: pointer;
-  width: 16px;
-  height: 16px;
+.asana-embed-header .asana-icon-button {
+  margin-left: auto;
+  margin-top: -2px;
+  opacity: 0;
+  transition: opacity 120ms ease;
 }
 
-.asana-task-title {
-  font-size: 1em;
-  font-weight: 600;
+.asana-embed:hover .asana-embed-header .asana-icon-button,
+.asana-embed-header .asana-icon-button:focus-visible {
+  opacity: 1;
+}
+
+.asana-embed-title.external-link {
+  font-size: var(--font-text-size);
+  font-weight: var(--font-semibold);
   color: var(--text-normal);
   text-decoration: none;
-  flex: 1;
+  background-image: none;
+  padding-right: 0;
+  line-height: 1.4;
 }
 
-.asana-task-title:hover {
-  text-decoration: underline;
+.asana-embed-title:hover {
   color: var(--text-accent);
+  text-decoration: underline;
 }
 
-.asana-completed {
-  text-decoration: line-through;
-  color: var(--text-muted);
+.asana-embed > :not(.asana-embed-header) {
+  margin-left: calc(var(--checkbox-size) + var(--size-4-2));
 }
 
-.asana-task-meta {
+.asana-chips,
+.asana-fields {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  margin: 8px 0 0 24px;
+  gap: var(--size-4-1);
+  margin-top: var(--size-4-2);
 }
 
-.asana-meta-chip {
-  font-size: 0.75em;
-  background: var(--background-primary-alt);
-  border: 1px solid var(--background-modifier-border);
-  border-radius: 4px;
-  padding: 1px 6px;
+.asana-embed-notes {
+  margin-top: var(--size-4-2);
+  font-size: var(--font-ui-small);
   color: var(--text-muted);
-  white-space: nowrap;
 }
 
-.asana-overdue {
-  background: rgba(255, 80, 80, 0.12);
-  border-color: rgba(255, 80, 80, 0.4);
-  color: var(--color-red);
-}
-
-.asana-task-notes {
-  margin: 10px 0 0 24px;
-  font-size: 0.85em;
-  color: var(--text-muted);
+.asana-embed-notes-text {
   white-space: pre-wrap;
   word-break: break-word;
 }
 
-.asana-custom-fields {
-  margin: 8px 0 0 24px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.asana-cf-row {
-  font-size: 0.78em;
-  display: flex;
-  gap: 6px;
-  color: var(--text-muted);
-}
-
-.asana-cf-name {
-  font-weight: 500;
-}
-
-/* Task list block */
-.asana-task-list {
-  border: 1px solid var(--background-modifier-border);
-  border-radius: 8px;
-  padding: 12px 14px;
-  background: var(--background-secondary);
-  margin: 8px 0;
-}
-
-.asana-list-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 8px;
-}
-
-.asana-list-title {
-  margin: 0;
-  font-size: 0.9em;
-  font-weight: 700;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.asana-refresh-btn,
-.asana-icon-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: transparent;
-  border: none;
-  color: var(--text-muted);
+.asana-link-button {
+  all: unset;
   cursor: pointer;
-  padding: 4px;
-  border-radius: 4px;
+  color: var(--text-accent);
+  font-size: var(--font-ui-smaller);
+  margin-top: var(--size-2-2);
 }
 
-.asana-refresh-btn:hover,
-.asana-icon-btn:hover {
-  background: var(--background-modifier-hover);
-  color: var(--text-normal);
+.asana-link-button:hover {
+  text-decoration: underline;
 }
 
-.asana-task-list-items {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
+.asana-subtasks {
+  margin-top: var(--size-4-2);
+  font-size: var(--font-ui-small);
+}
+
+.asana-subtasks > summary {
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  padding: var(--size-2-1) 0;
+}
+
+.asana-subtasks .asana-list {
+  margin-top: var(--size-2-2);
+}
+
+/* Completed card: dim everything, strike the title. */
+.asana-card.is-complete > *:not(.asana-embed-header),
+.asana-card.is-complete .asana-embed-title {
+  opacity: 0.6;
+}
+
+.asana-card.is-complete .asana-embed-title {
+  text-decoration: line-through;
+}
+
+/* ── Chips & custom-field pills ───────────────────────────── */
+.asana-chip {
+  display: inline-flex;
+  align-items: center;
   gap: 4px;
-}
-
-.asana-task-list-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 4px 0;
-  border-bottom: 1px solid var(--background-modifier-border);
-}
-
-.asana-task-list-item:last-child {
-  border-bottom: none;
-}
-
-.asana-task-list-info {
-  flex: 1;
-  min-width: 0;
-}
-
-.asana-task-list-name {
-  display: block;
-  font-size: 0.9em;
-  color: var(--text-normal);
-  text-decoration: none;
+  font-size: var(--font-ui-smaller);
+  line-height: 1.6;
+  color: var(--text-muted);
+  background: var(--background-modifier-hover);
+  border-radius: var(--radius-s);
+  padding: 0 6px;
   white-space: nowrap;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.asana-task-list-name:hover {
-  text-decoration: underline;
+.asana-chip-icon {
+  display: inline-flex;
+  --icon-size: 12px;
+  color: var(--text-faint);
+}
+
+.asana-chip.asana-subtle {
+  background: none;
+  padding: 0 2px;
+  color: var(--text-faint);
+}
+
+.asana-due.is-overdue {
+  color: var(--text-error);
+  background: rgba(var(--color-red-rgb), 0.12);
+}
+
+.asana-due.is-overdue .asana-chip-icon {
+  color: var(--text-error);
+}
+
+.asana-due.is-today {
+  color: var(--text-accent);
+  background: hsla(var(--interactive-accent-hsl), 0.12);
+}
+
+.asana-due.is-today .asana-chip-icon {
   color: var(--text-accent);
 }
 
-.asana-task-list-sub {
-  display: flex;
-  gap: 4px;
-  margin-top: 2px;
-  flex-wrap: wrap;
+.asana-field {
+  display: inline-flex;
+  align-items: center;
+  font-size: var(--font-ui-smaller);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  overflow: hidden;
+  line-height: 1.6;
 }
 
-/* Sidebar view */
+.asana-field-name {
+  padding: 0 6px;
+  color: var(--text-faint);
+}
+
+.asana-field-value {
+  padding: 0 6px;
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+  --asana-c: transparent;
+}
+
+.asana-field-value[class*="asana-color-"] {
+  background: rgba(var(--asana-c), 0.18);
+  color: rgb(var(--asana-c));
+}
+
+.asana-color-red, .asana-color-hot-pink { --asana-c: var(--color-red-rgb); }
+.asana-color-orange, .asana-color-yellow-orange { --asana-c: var(--color-orange-rgb); }
+.asana-color-yellow, .asana-color-yellow-green { --asana-c: var(--color-yellow-rgb); }
+.asana-color-green, .asana-color-blue-green { --asana-c: var(--color-green-rgb); }
+.asana-color-aqua { --asana-c: var(--color-cyan-rgb); }
+.asana-color-blue, .asana-color-indigo { --asana-c: var(--color-blue-rgb); }
+.asana-color-purple { --asana-c: var(--color-purple-rgb); }
+.asana-color-magenta, .asana-color-pink { --asana-c: var(--color-pink-rgb); }
+.asana-color-cool-gray { --asana-c: var(--mono-rgb-100); }
+
+/* ── Task rows (list block, sidebar, subtasks) ────────────── */
+.asana-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.asana-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--size-4-2);
+  padding: var(--size-2-3) var(--size-2-2);
+  margin: 0 calc(-1 * var(--size-2-2));
+  border-radius: var(--radius-s);
+}
+
+.asana-row:hover {
+  background: var(--background-modifier-hover);
+}
+
+.asana-checkbox.task-list-item-checkbox {
+  margin: 2px 0 0;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.asana-row-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.asana-row-name.external-link {
+  display: block;
+  font-size: var(--font-ui-small);
+  color: var(--text-normal);
+  text-decoration: none;
+  background-image: none;
+  padding-right: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.45;
+}
+
+.asana-row-name:hover {
+  color: var(--text-accent);
+}
+
+.asana-row-sub {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.asana-row-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--size-2-2);
+  flex-shrink: 0;
+}
+
+.asana-row.is-complete .asana-row-name {
+  text-decoration: line-through;
+  color: var(--text-faint);
+}
+
+.asana-row.is-complete .asana-row-meta {
+  opacity: 0.5;
+}
+
+/* ── Sidebar ──────────────────────────────────────────────── */
+.asana-sidebar.view-content {
+  padding: 0;
+}
+
 .asana-sidebar-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--background-modifier-border);
+  gap: var(--size-4-2);
+  padding: var(--size-4-2) var(--size-4-3);
   position: sticky;
   top: 0;
-  background: var(--background-primary);
   z-index: 1;
+  background: var(--background-secondary);
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.asana-sidebar-titlewrap {
+  display: flex;
+  align-items: baseline;
+  gap: var(--size-4-2);
 }
 
 .asana-sidebar-title {
-  margin: 0;
-  font-size: 0.85em;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--text-muted);
+  font-size: var(--font-ui-medium);
+  font-weight: var(--font-semibold);
 }
 
-.asana-sidebar-controls {
-  display: flex;
-  gap: 4px;
+.asana-sidebar-body {
+  padding: var(--size-4-2) var(--size-4-3) var(--size-4-6);
 }
 
-.asana-section {
-  padding: 0 8px 8px;
+.asana-section + .asana-section {
+  margin-top: var(--size-4-3);
 }
 
 .asana-section-title {
-  font-size: 0.75em;
-  font-weight: 600;
+  display: flex;
+  align-items: baseline;
+  gap: var(--size-4-2);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-semibold);
   color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  margin: 10px 0 4px;
+  padding: var(--size-2-2) 0;
 }
 
-.asana-overdue-title {
-  color: var(--color-red);
+.asana-section-count {
+  color: var(--text-faint);
+  font-weight: var(--font-normal);
 }
 
-.asana-sidebar-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+.asana-section.is-overdue .asana-section-title {
+  color: var(--text-error);
 }
 
-.asana-sidebar-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  padding: 4px 4px;
-  border-radius: 4px;
-}
-
-.asana-sidebar-item:hover {
-  background: var(--background-modifier-hover);
-}
-
-.asana-sidebar-item-info {
-  flex: 1;
-  min-width: 0;
-}
-
-.asana-sidebar-task-name {
-  display: block;
-  font-size: 0.85em;
-  color: var(--text-normal);
-  text-decoration: none;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.asana-sidebar-task-name:hover {
-  text-decoration: underline;
+.asana-section.is-today .asana-section-title {
   color: var(--text-accent);
 }
 
-.asana-sidebar-project {
-  display: block;
-  font-size: 0.72em;
-  color: var(--text-faint);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.asana-setup {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--size-4-2);
+  padding: var(--size-4-3) var(--size-4-4);
+  border: 1px dashed var(--background-modifier-border-hover);
+  border-radius: var(--radius-m);
+  margin: var(--size-4-1) 0;
 }
 
-/* Shared utilities */
-.asana-loading {
+.asana-sidebar-body .asana-setup {
+  margin-top: var(--size-4-2);
+}
+
+.asana-setup-head {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+}
+
+.asana-setup-icon {
+  display: inline-flex;
+  color: var(--text-accent);
+  --icon-size: var(--icon-s);
+}
+
+.asana-setup-title {
+  font-weight: var(--font-semibold);
+  font-size: var(--font-ui-small);
+}
+
+.asana-setup-text {
+  font-size: var(--font-ui-small);
   color: var(--text-muted);
-  font-size: 0.85em;
-  font-style: italic;
-  padding: 8px 0;
+}
+
+/* ── States ───────────────────────────────────────────────── */
+.asana-empty {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  padding: var(--size-4-2) 0;
+}
+
+.asana-empty-big {
+  text-align: center;
+  padding: var(--size-4-8) 0;
+}
+
+.asana-empty-sub {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-faint);
+  margin-top: var(--size-2-2);
 }
 
 .asana-error {
-  color: var(--color-red);
-  font-size: 0.85em;
-  padding: 8px 0;
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+  color: var(--text-error);
+  font-size: var(--font-ui-small);
+  padding: var(--size-4-2) var(--size-4-3);
+  border: 1px solid rgba(var(--color-red-rgb), 0.35);
+  background: rgba(var(--color-red-rgb), 0.06);
+  border-radius: var(--radius-m);
 }
 
-.asana-empty {
+.asana-error-icon {
+  display: inline-flex;
+  --icon-size: var(--icon-s);
+}
+
+.asana-error-text {
+  flex: 1;
+}
+
+.asana-warning {
+  display: flex;
+  gap: var(--size-4-2);
+  font-size: var(--font-ui-smaller);
+  color: var(--text-warning);
+  background: rgba(var(--color-orange-rgb), 0.08);
+  border-radius: var(--radius-s);
+  padding: var(--size-2-3) var(--size-4-2);
+  margin-bottom: var(--size-4-2);
+}
+
+.asana-warning-icon {
+  display: inline-flex;
+  --icon-size: 14px;
+  margin-top: 1px;
+}
+
+.asana-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-2);
+  padding: var(--size-4-3) var(--size-4-4);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+}
+
+.asana-sidebar-body .asana-skeleton {
+  border: none;
+  padding: var(--size-4-2) 0;
+}
+
+.asana-skeleton-line {
+  height: 10px;
+  border-radius: 5px;
+  background: var(--background-modifier-hover);
+  animation: asana-pulse 1.2s ease-in-out infinite;
+}
+
+.asana-skeleton-line:nth-child(1) { width: 55%; }
+.asana-skeleton-line:nth-child(2) { width: 80%; }
+.asana-skeleton-line:nth-child(3) { width: 40%; }
+.asana-skeleton-line:nth-child(4) { width: 70%; }
+.asana-skeleton-line:nth-child(5) { width: 60%; }
+
+@keyframes asana-pulse {
+  50% { opacity: 0.45; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .asana-skeleton-line { animation: none; }
+}
+
+/* ── Search / suggestions ─────────────────────────────────── */
+.asana-suggestion small {
+  display: block;
   color: var(--text-muted);
-  font-size: 0.85em;
-  font-style: italic;
-  padding: 8px 0;
-  text-align: center;
+  font-size: var(--font-ui-smaller);
 }
 
-.asana-item-done .asana-sidebar-task-name {
+.asana-suggestion.is-complete .asana-suggestion-title {
   text-decoration: line-through;
   color: var(--text-muted);
 }
 
-/* Modal tweaks */
-.asana-modal-required .setting-item-name::after {
-  content: " *";
-  color: var(--color-red);
+/* ── Create modal ─────────────────────────────────────────── */
+.asana-create-modal .asana-create-name {
+  width: 100%;
+  font-size: var(--font-ui-large);
+  font-weight: var(--font-medium);
+  border: none;
+  background: transparent;
+  padding: var(--size-2-2) 0;
+  box-shadow: none;
+}
+
+.asana-create-modal .asana-create-name:focus {
+  box-shadow: none;
+}
+
+.asana-create-modal .asana-create-notes {
+  width: 100%;
+  resize: vertical;
+  min-height: 4.5em;
+  margin: var(--size-4-2) 0 var(--size-4-3);
+  font-size: var(--font-ui-small);
+}
+
+.asana-more > summary {
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  padding: var(--size-4-2) 0;
+}
+
+.asana-create-modal .modal-button-container {
+  align-items: center;
+}
+
+.asana-hint {
+  margin-right: auto;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-faint);
+}
+
+/* ── Settings ─────────────────────────────────────────────── */
+.asana-settings-status {
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+  padding: 0 0 var(--size-4-3);
+}
+
+.asana-settings-status.is-ok {
+  color: var(--text-success);
+}
+
+.asana-settings-status.is-error {
+  color: var(--text-error);
+}
+
+.asana-number-input {
+  width: 6em;
+}
+
+/* Reading view checklist items synced with Asana */
+.asana-synced-item > .task-list-item-checkbox {
+  accent-color: var(--interactive-accent);
 }

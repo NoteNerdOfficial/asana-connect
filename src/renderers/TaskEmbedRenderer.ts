@@ -1,119 +1,107 @@
-import { MarkdownRenderChild } from "obsidian";
-import { AsanaAPI } from "../api";
+import type AsanaPlugin from "../main";
+import { AsanaTask } from "../types";
+import { chip, customFieldPill, dueChip, iconButton, renderTaskRow, taskCheckbox } from "../ui/components";
+import { localToday } from "../util/dates";
+import { resolveGid } from "../util/parse";
 import { errorMessage } from "../errors";
-import { AsanaPluginSettings, AsanaTask } from "../types";
+import { AsanaBlock } from "./AsanaBlock";
 
-export class TaskEmbedRenderer extends MarkdownRenderChild {
-  constructor(
-    containerEl: HTMLElement,
-    private source: string,
-    private settings: AsanaPluginSettings
-  ) {
-    super(containerEl);
+const NOTES_PREVIEW = 280;
+
+export class TaskEmbedRenderer extends AsanaBlock {
+  private subtasksOpen = false;
+  private notesExpanded = false;
+
+  constructor(containerEl: HTMLElement, private source: string, plugin: AsanaPlugin) {
+    super(containerEl, plugin);
   }
 
-  onload() {
-    void this.render();
+  protected skeletonRows() {
+    return 2;
   }
 
-  async render() {
-    this.containerEl.empty();
-    const loading = this.containerEl.createDiv({ cls: "asana-loading" });
-    loading.setText("Loading Asana task…");
-    try {
-      const gid = this.resolveGid(this.source.trim());
-      if (!gid) {
-        this.renderError("Could not parse task ID from: " + this.source.trim());
-        return;
-      }
-      const api = new AsanaAPI(this.settings.pat);
-      const task = await api.getTask(gid);
-      this.containerEl.empty();
-      this.renderTask(task);
-    } catch (e) {
-      this.renderError(errorMessage(e));
-    }
+  protected async fetchData() {
+    const raw = this.source.trim();
+    const gid = resolveGid(raw);
+    if (!gid) throw new Error(`Couldn't find a task ID in “${raw || "(empty block)"}”. Paste a task URL or GID.`);
+    const task = await this.plugin.api.getTask(gid);
+    return (el: HTMLElement) => this.renderTask(el, task);
   }
 
-  resolveGid(raw: string): string | null {
-    if (/^\d+$/.test(raw)) return raw;
-    const match = raw.match(/\/(\d+)\/?(?:\?|$|\/f)/);
-    return match ? match[1] : null;
-  }
+  private renderTask(el: HTMLElement, task: AsanaTask) {
+    const today = localToday();
+    const card = el.createDiv({ cls: "asana-card asana-embed" });
+    if (task.completed) card.addClass("is-complete");
 
-  renderTask(task: AsanaTask) {
-    const wrap = this.containerEl.createDiv({ cls: "asana-task-embed" });
-    const header = wrap.createDiv({ cls: "asana-task-header" });
-
-    const checkbox = header.createEl("input", {
-      type: "checkbox",
-      cls: "asana-task-checkbox",
-    });
-    checkbox.checked = task.completed;
-    checkbox.addEventListener("change", () => {
-      void this.toggleComplete(task, checkbox, titleEl);
-    });
-
-    const titleEl = header.createEl("a", {
-      text: task.name,
+    const header = card.createDiv({ cls: "asana-embed-header" });
+    taskCheckbox(header, task, this.plugin, card);
+    header.createEl("a", {
+      text: task.name || "Untitled task",
       href: task.permalink_url,
-      cls: "asana-task-title",
+      cls: "asana-embed-title external-link",
+      attr: { target: "_blank", rel: "noopener" },
     });
-    if (task.completed) titleEl.addClass("asana-completed");
+    iconButton(header, "external-link", "Open in Asana", () => window.open(task.permalink_url));
 
-    const meta = wrap.createDiv({ cls: "asana-task-meta" });
-    if (task.assignee) {
-      meta.createSpan({
-        cls: "asana-meta-chip asana-assignee",
-        text: `\u{1F464} ${task.assignee.name}`,
+    const meta = card.createDiv({ cls: "asana-chips" });
+    if (task.assignee) chip(meta, "user", task.assignee.name);
+    dueChip(meta, task, today);
+    for (const p of task.projects ?? []) chip(meta, "folder", p.name);
+    for (const t of task.tags ?? []) chip(meta, "tag", t.name);
+
+    const fields = (task.custom_fields ?? []).filter((cf) => cf.display_value);
+    if (fields.length) {
+      const wrap = card.createDiv({ cls: "asana-fields" });
+      for (const cf of fields) customFieldPill(wrap, cf);
+    }
+
+    if (task.notes?.trim()) this.renderNotes(card, task.notes.trim());
+    if ((task.num_subtasks ?? 0) > 0) this.renderSubtasks(card, task);
+  }
+
+  private renderNotes(card: HTMLElement, notes: string) {
+    const wrap = card.createDiv({ cls: "asana-embed-notes" });
+    const long = notes.length > NOTES_PREVIEW;
+    const text = wrap.createDiv({ cls: "asana-embed-notes-text" });
+    const draw = () => {
+      text.setText(long && !this.notesExpanded ? notes.slice(0, NOTES_PREVIEW).trimEnd() + "…" : notes);
+    };
+    draw();
+    if (long) {
+      const toggle = wrap.createEl("button", { cls: "asana-link-button", text: this.notesExpanded ? "Show less" : "Show more" });
+      toggle.addEventListener("click", () => {
+        this.notesExpanded = !this.notesExpanded;
+        toggle.setText(this.notesExpanded ? "Show less" : "Show more");
+        draw();
       });
-    }
-    if (task.due_on) {
-      const due = new Date(task.due_on);
-      const overdue = !task.completed && due < new Date();
-      meta.createSpan({
-        cls: "asana-meta-chip asana-due" + (overdue ? " asana-overdue" : ""),
-        text: `\u{1F4C5} ${task.due_on}`,
-      });
-    }
-    if (task.projects.length > 0) {
-      const proj = meta.createSpan({ cls: "asana-meta-chip asana-project" });
-      proj.setText("\u{1F4C1} " + task.projects.map((p) => p.name).join(", "));
-    }
-
-    if (task.notes) {
-      const notes = wrap.createDiv({ cls: "asana-task-notes" });
-      notes.setText(task.notes.length > 300 ? task.notes.slice(0, 300) + "…" : task.notes);
-    }
-
-    if (task.custom_fields && task.custom_fields.length > 0) {
-      const fields = wrap.createDiv({ cls: "asana-custom-fields" });
-      for (const cf of task.custom_fields) {
-        if (!cf.display_value) continue;
-        const row = fields.createDiv({ cls: "asana-cf-row" });
-        row.createSpan({ cls: "asana-cf-name", text: cf.name + ":" });
-        row.createSpan({ cls: "asana-cf-value", text: cf.display_value });
-      }
     }
   }
 
-  async toggleComplete(task: AsanaTask, checkbox: HTMLInputElement, titleEl: HTMLElement) {
-    try {
-      const api = new AsanaAPI(this.settings.pat);
-      if (checkbox.checked) {
-        await api.completeTask(task.gid);
-      } else {
-        await api.uncompleteTask(task.gid);
+  private renderSubtasks(card: HTMLElement, task: AsanaTask) {
+    const details = card.createEl("details", { cls: "asana-subtasks" });
+    details.open = this.subtasksOpen;
+    details.createEl("summary", { text: `${task.num_subtasks} subtask${task.num_subtasks === 1 ? "" : "s"}` });
+    const list = details.createDiv({ cls: "asana-list" });
+    let loaded = false;
+    const load = async () => {
+      if (loaded) return;
+      loaded = true;
+      list.setText("Loading…");
+      try {
+        const subs = await this.plugin.api.getSubtasks(task.gid);
+        list.empty();
+        const done = subs.filter((s) => s.completed).length;
+        details.querySelector("summary")?.setText(`Subtasks · ${done}/${subs.length} done`);
+        for (const s of subs) renderTaskRow(list, s, this.plugin, { today: localToday(), showAssignee: true });
+      } catch (e) {
+        loaded = false;
+        list.setText(errorMessage(e));
       }
-      titleEl.toggleClass("asana-completed", checkbox.checked);
-    } catch (e) {
-      checkbox.checked = !checkbox.checked;
-    }
-  }
-
-  renderError(msg: string) {
-    this.containerEl.empty();
-    const err = this.containerEl.createDiv({ cls: "asana-error" });
-    err.setText("Asana: " + msg);
+    };
+    details.addEventListener("toggle", () => {
+      this.subtasksOpen = details.open;
+      if (details.open) void load();
+    });
+    if (details.open) void load();
   }
 }

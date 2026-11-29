@@ -24,183 +24,1387 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 // src/main.ts
 var main_exports = {};
 __export(main_exports, {
-  default: () => AsanaPlugin
+  default: () => AsanaPlugin,
+  taskEmbed: () => taskEmbed,
+  taskLink: () => taskLink
 });
 module.exports = __toCommonJS(main_exports);
-var import_obsidian8 = require("obsidian");
+var import_obsidian9 = require("obsidian");
 
 // src/api.ts
 var import_obsidian = require("obsidian");
+
+// src/util/dates.ts
+var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+var WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+function pad(n) {
+  return n < 10 ? "0" + n : String(n);
+}
+function toISODate(d) {
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+function localToday(now = /* @__PURE__ */ new Date()) {
+  return toISODate(now);
+}
+function parseISODate(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (!m)
+    return null;
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+}
+function addDays(iso, days) {
+  const d = parseISODate(iso);
+  if (!d)
+    return iso;
+  d.setDate(d.getDate() + days);
+  return toISODate(d);
+}
+function daysBetween(fromIso, toIso) {
+  const a = parseISODate(fromIso);
+  const b = parseISODate(toIso);
+  if (!a || !b)
+    return NaN;
+  return Math.round((b.getTime() - a.getTime()) / 864e5);
+}
+function dueBucket(due, today) {
+  if (!due)
+    return "none";
+  if (due < today)
+    return "overdue";
+  if (due === today)
+    return "today";
+  return "upcoming";
+}
+function formatDue(due, today) {
+  const diff = daysBetween(today, due);
+  const d = parseISODate(due);
+  if (!d || isNaN(diff))
+    return due;
+  if (diff === 0)
+    return "Today";
+  if (diff === 1)
+    return "Tomorrow";
+  if (diff === -1)
+    return "Yesterday";
+  if (diff > 1 && diff < 7)
+    return WEEKDAYS[d.getDay()];
+  const sameYear = due.slice(0, 4) === today.slice(0, 4);
+  return `${MONTHS[d.getMonth()]} ${d.getDate()}` + (sameYear ? "" : `, ${d.getFullYear()}`);
+}
+
+// src/api.ts
 var BASE = "https://app.asana.com/api/1.0";
-var TASK_FIELDS = "gid,name,notes,completed,due_on,assignee.name,assignee.gid,projects.gid,projects.name,tags.gid,tags.name,permalink_url,created_at,modified_at,custom_fields.gid,custom_fields.name,custom_fields.display_value";
-var AsanaAPI = class {
-  constructor(pat) {
-    this.pat = pat;
-  }
-  async request(path, options = {}) {
-    var _a, _b;
-    const res = await (0, import_obsidian.requestUrl)({
-      url: `${BASE}${path}`,
-      method: (_a = options.method) != null ? _a : "GET",
-      headers: {
-        Authorization: `Bearer ${this.pat}`,
-        "Content-Type": "application/json",
-        ...(_b = options.headers) != null ? _b : {}
-      },
-      body: options.body,
-      throw: false
-    });
-    if (res.status >= 400) {
-      throw new Error(`Asana API error ${res.status}: ${res.text}`);
-    }
-    const json = res.json;
-    return json.data;
-  }
-  async getMe() {
-    return this.request("/users/me?opt_fields=gid,name,email,workspaces.gid,workspaces.name");
-  }
-  async getTask(gid) {
-    return this.request(`/tasks/${gid}?opt_fields=${TASK_FIELDS}`);
-  }
-  async getMyTasks(workspaceGid) {
-    await this.getMe();
-    return this.request(
-      `/tasks?assignee=me&workspace=${workspaceGid}&completed_since=now&opt_fields=${TASK_FIELDS}&limit=100`
-    );
-  }
-  async getProjectTasks(projectGid) {
-    return this.request(
-      `/projects/${projectGid}/tasks?opt_fields=${TASK_FIELDS}&limit=100`
-    );
-  }
-  async searchTasks(workspaceGid, query) {
-    const params = new URLSearchParams({
-      text: query,
-      opt_fields: TASK_FIELDS,
-      limit: "20"
-    });
-    return this.request(`/workspaces/${workspaceGid}/tasks/search?${params}`);
-  }
-  async getProjects(workspaceGid) {
-    return this.request(
-      `/projects?workspace=${workspaceGid}&opt_fields=gid,name,color,permalink_url&limit=100`
-    );
-  }
-  async getWorkspaces() {
-    const me = await this.getMe();
-    return me.workspaces;
-  }
-  async createTask(params) {
-    return this.request(`/tasks?opt_fields=${TASK_FIELDS}`, {
-      method: "POST",
-      body: JSON.stringify({ data: params })
-    });
-  }
-  async completeTask(gid) {
-    return this.request(`/tasks/${gid}?opt_fields=${TASK_FIELDS}`, {
-      method: "PUT",
-      body: JSON.stringify({ data: { completed: true } })
-    });
-  }
-  async uncompleteTask(gid) {
-    return this.request(`/tasks/${gid}?opt_fields=${TASK_FIELDS}`, {
-      method: "PUT",
-      body: JSON.stringify({ data: { completed: false } })
-    });
-  }
-  async updateTask(gid, fields) {
-    return this.request(`/tasks/${gid}?opt_fields=${TASK_FIELDS}`, {
-      method: "PUT",
-      body: JSON.stringify({ data: fields })
-    });
-  }
-  extractGidFromUrl(url) {
-    const match = url.match(/\/(\d+)\/?(?:\?|$)/);
-    return match ? match[1] : null;
+var TASK_FIELDS = [
+  "gid",
+  "name",
+  "notes",
+  "completed",
+  "completed_at",
+  "due_on",
+  "assignee.name",
+  "permalink_url",
+  "created_at",
+  "modified_at",
+  "num_subtasks",
+  "projects.name",
+  "memberships.project.name",
+  "memberships.section.name",
+  "tags.name",
+  "custom_fields.name",
+  "custom_fields.display_value",
+  "custom_fields.resource_subtype",
+  "custom_fields.enum_value.name",
+  "custom_fields.enum_value.color"
+].join(",");
+var CACHE_TTL_MS = 6e4;
+var MAX_RETRIES = 3;
+var MAX_PAGES = 10;
+var COMPLETED_LOOKBACK_DAYS = 14;
+var AsanaError = class extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+    this.name = "AsanaError";
   }
 };
+function friendlyError(res) {
+  var _a, _b, _c, _d;
+  let detail = "";
+  try {
+    const json = res.json;
+    detail = (_b = (_a = json.errors) == null ? void 0 : _a.map((e) => e.message).filter(Boolean).join("; ")) != null ? _b : "";
+  } catch (e) {
+    detail = (_d = (_c = res.text) == null ? void 0 : _c.slice(0, 200)) != null ? _d : "";
+  }
+  switch (res.status) {
+    case 401:
+      return new AsanaError(401, "Your Asana token is missing or invalid. Check the plugin settings.");
+    case 402:
+      return new AsanaError(402, "This feature needs a paid Asana plan. " + detail);
+    case 403:
+      return new AsanaError(403, "You don't have access to this in Asana. " + detail);
+    case 404:
+      return new AsanaError(404, "Not found in Asana. It may have been deleted, or the ID is wrong.");
+    case 429:
+      return new AsanaError(429, "Asana rate limit reached. Try again in a minute.");
+    default:
+      return new AsanaError(res.status, `Asana error ${res.status}${detail ? ": " + detail : ""}`);
+  }
+}
+var sleep = (ms) => new Promise((r) => window.setTimeout(r, ms));
+var AsanaAPI = class {
+  constructor(getToken) {
+    this.getToken = getToken;
+    this.cache = /* @__PURE__ */ new Map();
+  }
+  get hasToken() {
+    return !!this.getToken();
+  }
+  clearCache() {
+    this.cache.clear();
+  }
+  async send(path, opts = {}) {
+    var _a, _b;
+    const token = this.getToken();
+    if (!token)
+      throw new AsanaError(401, "Add your Asana token in the plugin settings first.");
+    for (let attempt = 0; ; attempt++) {
+      const res = await (0, import_obsidian.requestUrl)({
+        url: `${BASE}${path}`,
+        method: (_a = opts.method) != null ? _a : "GET",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          Accept: "application/json"
+        },
+        body: opts.body !== void 0 ? JSON.stringify({ data: opts.body }) : void 0,
+        throw: false
+      });
+      if (res.status === 429 && attempt < MAX_RETRIES) {
+        const retryAfter = Number((_b = res.headers["retry-after"]) != null ? _b : res.headers["Retry-After"]) || 2 ** attempt;
+        await sleep(Math.min(retryAfter, 60) * 1e3);
+        continue;
+      }
+      if (res.status >= 400)
+        throw friendlyError(res);
+      return res.json;
+    }
+  }
+  cached(key, load) {
+    const hit = this.cache.get(key);
+    if (hit && Date.now() - hit.at < CACHE_TTL_MS)
+      return hit.value;
+    const value = load();
+    this.cache.set(key, { at: Date.now(), value });
+    value.catch(() => this.cache.delete(key));
+    return value;
+  }
+  get(path) {
+    return this.cached(path, async () => (await this.send(path)).data);
+  }
+  /** Follows Asana's offset pagination. */
+  getAll(path) {
+    return this.cached("all:" + path, async () => {
+      var _a;
+      const out = [];
+      let offset;
+      for (let page = 0; page < MAX_PAGES; page++) {
+        const sep = path.includes("?") ? "&" : "?";
+        const env = await this.send(`${path}${sep}limit=100${offset ? `&offset=${offset}` : ""}`);
+        out.push(...env.data);
+        offset = (_a = env.next_page) == null ? void 0 : _a.offset;
+        if (!offset)
+          break;
+      }
+      return out;
+    });
+  }
+  async write(path, method, body) {
+    const env = await this.send(path, { method, body });
+    this.clearCache();
+    return env.data;
+  }
+  completedSince(includeCompleted) {
+    return includeCompleted ? addDays(localToday(), -COMPLETED_LOOKBACK_DAYS) : "now";
+  }
+  getMe() {
+    return this.get("/users/me?opt_fields=gid,name,email,workspaces.name");
+  }
+  async getWorkspaces() {
+    return (await this.getMe()).workspaces;
+  }
+  getTask(gid) {
+    return this.get(`/tasks/${encodeURIComponent(gid)}?opt_fields=${TASK_FIELDS}`);
+  }
+  getSubtasks(gid) {
+    return this.getAll(`/tasks/${encodeURIComponent(gid)}/subtasks?opt_fields=${TASK_FIELDS}`);
+  }
+  getMyTasks(workspaceGid, includeCompleted = false) {
+    const q = new URLSearchParams({
+      assignee: "me",
+      workspace: workspaceGid,
+      completed_since: this.completedSince(includeCompleted),
+      opt_fields: TASK_FIELDS
+    });
+    return this.getAll(`/tasks?${q.toString()}`);
+  }
+  getProjectTasks(projectGid, includeCompleted = false) {
+    const q = new URLSearchParams({
+      completed_since: this.completedSince(includeCompleted),
+      opt_fields: TASK_FIELDS
+    });
+    return this.getAll(`/projects/${encodeURIComponent(projectGid)}/tasks?${q.toString()}`);
+  }
+  getProjects(workspaceGid) {
+    const q = new URLSearchParams({
+      workspace: workspaceGid,
+      archived: "false",
+      opt_fields: "gid,name,color,permalink_url"
+    });
+    return this.getAll(`/projects?${q.toString()}`);
+  }
+  /** Typeahead works on every Asana plan (unlike /tasks/search, which is paid-only). */
+  async searchTasks(workspaceGid, query) {
+    const q = new URLSearchParams({
+      resource_type: "task",
+      query,
+      count: "20",
+      opt_fields: TASK_FIELDS
+    });
+    const env = await this.send(`/workspaces/${encodeURIComponent(workspaceGid)}/typeahead?${q.toString()}`);
+    return env.data;
+  }
+  async searchUsers(workspaceGid, query) {
+    const q = new URLSearchParams({ resource_type: "user", query, count: "10", opt_fields: "gid,name,email" });
+    const env = await this.send(
+      `/workspaces/${encodeURIComponent(workspaceGid)}/typeahead?${q.toString()}`
+    );
+    return env.data;
+  }
+  createTask(params) {
+    return this.write(`/tasks?opt_fields=${TASK_FIELDS}`, "POST", params);
+  }
+  setCompleted(gid, completed) {
+    return this.write(`/tasks/${encodeURIComponent(gid)}?opt_fields=${TASK_FIELDS}`, "PUT", { completed });
+  }
+  updateTask(gid, fields) {
+    return this.write(`/tasks/${encodeURIComponent(gid)}?opt_fields=${TASK_FIELDS}`, "PUT", fields);
+  }
+};
+
+// src/checkboxSync.ts
+var import_view = require("@codemirror/view");
+
+// src/util/parse.ts
+var MODES = ["my-tasks", "project"];
+var DUE_FILTERS = ["overdue", "today", "this-week", "next-7-days", "no-date"];
+var SORTS = ["due", "name", "created", "none"];
+function unquote(v) {
+  return v.replace(/^["']|["']$/g, "");
+}
+function parseListOptions(source, defaultWorkspaceGid) {
+  var _a;
+  const options = { mode: "my-tasks", workspaceGid: defaultWorkspaceGid, sort: "due" };
+  const errors = [];
+  let explicitMode = false;
+  for (const rawLine of source.split("\n")) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#"))
+      continue;
+    const idx = line.indexOf(":");
+    if (idx === -1) {
+      errors.push(`Ignored line "${line}" (expected "key: value").`);
+      continue;
+    }
+    const key = line.slice(0, idx).trim().toLowerCase();
+    const value = unquote(line.slice(idx + 1).trim());
+    if (!value)
+      continue;
+    switch (key) {
+      case "mode":
+        explicitMode = true;
+        if (MODES.includes(value))
+          options.mode = value;
+        else
+          errors.push(`Unknown mode "${value}". Use ${MODES.join(" or ")}.`);
+        break;
+      case "project":
+        options.projectGid = (_a = resolveGid(value)) != null ? _a : value;
+        break;
+      case "workspace":
+        options.workspaceGid = value;
+        break;
+      case "limit": {
+        const n = parseInt(value, 10);
+        if (n > 0)
+          options.limit = n;
+        else
+          errors.push(`limit must be a positive number.`);
+        break;
+      }
+      case "show-completed":
+        options.showCompleted = value === "true";
+        break;
+      case "title":
+        options.title = value;
+        break;
+      case "section":
+        options.section = value;
+        break;
+      case "tag":
+        options.tag = value;
+        break;
+      case "due":
+        if (DUE_FILTERS.includes(value))
+          options.due = value;
+        else
+          errors.push(`Unknown due filter "${value}". Use ${DUE_FILTERS.join(", ")}.`);
+        break;
+      case "sort":
+        if (SORTS.includes(value))
+          options.sort = value;
+        else
+          errors.push(`Unknown sort "${value}". Use ${SORTS.join(", ")}.`);
+        break;
+      default:
+        errors.push(`Unknown option "${key}".`);
+    }
+  }
+  if (!explicitMode && options.projectGid)
+    options.mode = "project";
+  if (options.mode === "project" && !options.projectGid) {
+    errors.push(`mode: project needs a "project: <gid or URL>" line.`);
+  }
+  return { options, errors };
+}
+function resolveGid(raw) {
+  const s = raw.trim();
+  if (/^\d+$/.test(s))
+    return s;
+  if (!/asana\.com/.test(s))
+    return null;
+  const path = s.replace(/^[a-z]+:\/\/[^/]+/i, "").split(/[?#]/)[0];
+  const task = /\/task\/(\d+)/.exec(path);
+  if (task)
+    return task[1];
+  const legacy = /^\/0\/\d+\/(\d+)/.exec(path);
+  if (legacy)
+    return legacy[1];
+  const project = /\/project\/(\d+)/.exec(path);
+  if (project)
+    return project[1];
+  const all = path.match(/\d{6,}/g);
+  return all ? all[all.length - 1] : null;
+}
+var ASANA_URL_RE = /https?:\/\/app\.asana\.com\/[^\s)\]>]+/;
+function findAsanaUrl(line) {
+  const m = ASANA_URL_RE.exec(line);
+  return m ? m[0] : null;
+}
+var CHECKBOX_RE = /^(\s*(?:[-*+]|\d+[.)])\s+\[)([^\]])(\])/;
+function lineCheckboxState(line) {
+  const m = CHECKBOX_RE.exec(line);
+  if (!m)
+    return null;
+  return { checked: m[2] !== " ", charIndex: m[1].length };
+}
+
+// src/checkboxSync.ts
+function checkboxSyncExtension(plugin) {
+  return import_view.EditorView.updateListener.of((update) => {
+    if (!update.docChanged || !plugin.settings.syncCheckboxLines)
+      return;
+    update.changes.iterChanges((fromA, toA, fromB, toB, inserted) => {
+      if (toA - fromA !== 1 || toB - fromB !== 1)
+        return;
+      const before = update.startState.doc.sliceString(fromA, toA);
+      const after = inserted.toString();
+      if (!/^[ xX]$/.test(before) || !/^[ xX]$/.test(after))
+        return;
+      if (before === " " === (after === " "))
+        return;
+      const line = update.state.doc.lineAt(fromB);
+      const state = lineCheckboxState(line.text);
+      if (!state || line.from + state.charIndex !== fromB)
+        return;
+      const url = findAsanaUrl(line.text);
+      const gid = url && resolveGid(url);
+      if (!gid)
+        return;
+      void plugin.setTaskCompleted(gid, state.checked, { notify: true });
+    });
+  });
+}
+function checkboxSyncPostProcessor(plugin) {
+  return (el, _ctx) => {
+    el.querySelectorAll("li.task-list-item").forEach((li) => {
+      const cb = li.querySelector(":scope > input.task-list-item-checkbox");
+      const link = Array.from(li.querySelectorAll('a[href*="app.asana.com"]')).find(
+        (a) => a.closest("li") === li
+      );
+      if (!cb || !link)
+        return;
+      const gid = resolveGid(link.href);
+      if (!gid)
+        return;
+      li.addClass("asana-synced-item");
+      cb.addEventListener("change", () => {
+        if (!plugin.settings.syncCheckboxLines)
+          return;
+        void plugin.setTaskCompleted(gid, cb.checked, { notify: true });
+      });
+    });
+  };
+}
 
 // src/errors.ts
 function errorMessage(e) {
   return e instanceof Error ? e.message : String(e);
 }
 
-// src/settings.ts
+// src/modals/CreateTaskModal.ts
+var import_obsidian3 = require("obsidian");
+
+// src/ui/UserSuggest.ts
 var import_obsidian2 = require("obsidian");
-var AsanaSettingTab = class extends import_obsidian2.PluginSettingTab {
+var ME = { gid: "me", name: "Me" };
+var UserSuggest = class extends import_obsidian2.AbstractInputSuggest {
+  constructor(app, input, api, getWorkspace, onPick) {
+    super(app, input);
+    this.input = input;
+    this.api = api;
+    this.getWorkspace = getWorkspace;
+    this.onPick = onPick;
+    this.token = 0;
+  }
+  async getSuggestions(query) {
+    const q = query.trim();
+    if (!q)
+      return [ME];
+    const t = ++this.token;
+    await new Promise((r) => window.setTimeout(r, 200));
+    if (t !== this.token)
+      return [];
+    const ws = this.getWorkspace();
+    if (!ws)
+      return [ME];
+    try {
+      const users = await this.api.searchUsers(ws, q);
+      return "me".startsWith(q.toLowerCase()) ? [ME, ...users] : users;
+    } catch (e) {
+      return [ME];
+    }
+  }
+  renderSuggestion(user, el) {
+    el.addClass("asana-suggestion");
+    el.createDiv({ text: user.name });
+    if (user.email)
+      el.createEl("small", { text: user.email });
+  }
+  selectSuggestion(user) {
+    this.input.value = user.name;
+    this.input.trigger("input");
+    this.onPick(user);
+    this.close();
+  }
+};
+
+// src/modals/CreateTaskModal.ts
+var CreateTaskModal = class extends import_obsidian3.Modal {
+  constructor(plugin, opts = {}) {
+    super(plugin.app);
+    this.plugin = plugin;
+    this.opts = opts;
+    this.name = "";
+    this.notes = "";
+    this.dueOn = "";
+    this.insertMode = "link";
+    this.workspaces = [];
+    this.projectDropdown = null;
+    this.submitting = false;
+    this.createBtn = null;
+    const s = plugin.settings;
+    this.workspaceGid = s.defaultWorkspaceGid;
+    this.projectGid = s.defaultProjectGid;
+    this.assigneeGid = s.defaultAssignee || "me";
+    this.assigneeLabel = this.assigneeGid === "me" ? "Me" : this.assigneeGid;
+    this.linkBack = s.linkBackToNote && !!opts.sourceFile;
+  }
+  onOpen() {
+    const { contentEl } = this;
+    this.setTitle("Create Asana task");
+    this.modalEl.addClass("asana-create-modal");
+    contentEl.empty();
+    const nameInput = contentEl.createEl("input", {
+      type: "text",
+      cls: "asana-create-name",
+      attr: { placeholder: "Task name", "aria-label": "Task name" }
+    });
+    nameInput.value = this.name;
+    nameInput.addEventListener("input", () => this.name = nameInput.value);
+    nameInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.isComposing) {
+        e.preventDefault();
+        void this.submit();
+      }
+    });
+    const notes = contentEl.createEl("textarea", {
+      cls: "asana-create-notes",
+      attr: { placeholder: "Add a description\u2026", rows: "3", "aria-label": "Description" }
+    });
+    notes.value = this.notes;
+    notes.addEventListener("input", () => this.notes = notes.value);
+    new import_obsidian3.Setting(contentEl).setName("Due date").addText((t) => {
+      t.inputEl.type = "date";
+      t.setValue(this.dueOn).onChange((v) => this.dueOn = v);
+    });
+    new import_obsidian3.Setting(contentEl).setName("Assignee").addText((t) => {
+      t.setPlaceholder("Search people\u2026").setValue(this.assigneeLabel);
+      t.onChange((v) => {
+        const trimmed = v.trim();
+        if (/^\d+$/.test(trimmed))
+          this.assigneeGid = trimmed;
+        else if (!trimmed || trimmed.toLowerCase() === "me")
+          this.assigneeGid = trimmed ? "me" : "";
+        else if (trimmed !== this.assigneeLabel)
+          this.assigneeGid = "";
+      });
+      new UserSuggest(this.app, t.inputEl, this.plugin.api, () => this.workspaceGid, (u) => {
+        this.assigneeGid = u.gid;
+        this.assigneeLabel = u.name;
+      });
+    });
+    new import_obsidian3.Setting(contentEl).setName("Project").addDropdown((d) => {
+      this.projectDropdown = d;
+      d.addOption("", "Loading projects\u2026");
+      d.onChange((v) => this.projectGid = v);
+    });
+    const more = contentEl.createEl("details", { cls: "asana-more" });
+    more.createEl("summary", { text: "More options" });
+    const wsSetting = new import_obsidian3.Setting(more).setName("Workspace");
+    wsSetting.addDropdown((d) => {
+      d.addOption(this.workspaceGid, this.plugin.settings.defaultWorkspaceName || this.workspaceGid || "\u2014");
+      d.setValue(this.workspaceGid);
+      d.onChange((v) => {
+        this.workspaceGid = v;
+        this.projectGid = "";
+        void this.loadProjects();
+      });
+      void this.plugin.api.getWorkspaces().then((ws) => {
+        var _a;
+        this.workspaces = ws;
+        d.selectEl.empty();
+        for (const w of ws)
+          d.addOption(w.gid, w.name);
+        d.setValue(this.workspaceGid || ((_a = ws[0]) == null ? void 0 : _a.gid) || "");
+        if (!this.workspaceGid && ws[0]) {
+          this.workspaceGid = ws[0].gid;
+          void this.loadProjects();
+        }
+      }).catch(() => {
+      });
+    });
+    if (this.opts.sourceFile) {
+      new import_obsidian3.Setting(contentEl).setName("Link back to this note").setDesc("Adds an Obsidian link to the task description.").addToggle((t) => t.setValue(this.linkBack).onChange((v) => this.linkBack = v));
+    }
+    if (this.opts.onCreated) {
+      new import_obsidian3.Setting(contentEl).setName("Insert into note as").addDropdown(
+        (d) => d.addOption("link", "Link").addOption("embed", "Embedded card").setValue(this.insertMode).onChange((v) => this.insertMode = v)
+      );
+    }
+    const footer = contentEl.createDiv({ cls: "modal-button-container" });
+    footer.createSpan({ cls: "asana-hint", text: "\u2318/Ctrl + Enter to create" });
+    const cancel = footer.createEl("button", { text: "Cancel" });
+    cancel.addEventListener("click", () => this.close());
+    this.createBtn = footer.createEl("button", { text: "Create task", cls: "mod-cta" });
+    this.createBtn.addEventListener("click", () => void this.submit());
+    this.scope.register(["Mod"], "Enter", (e) => {
+      e.preventDefault();
+      void this.submit();
+      return false;
+    });
+    void this.loadProjects();
+    window.setTimeout(() => nameInput.focus(), 0);
+  }
+  async loadProjects() {
+    const d = this.projectDropdown;
+    if (!d)
+      return;
+    d.selectEl.empty();
+    d.addOption("", "Loading projects\u2026");
+    d.setDisabled(true);
+    let projects = [];
+    try {
+      if (this.workspaceGid)
+        projects = await this.plugin.api.getProjects(this.workspaceGid);
+    } catch (e) {
+      new import_obsidian3.Notice("Couldn't load projects: " + errorMessage(e));
+    }
+    d.selectEl.empty();
+    d.addOption("", "No project (My tasks only)");
+    for (const p of projects.slice().sort((a, b) => a.name.localeCompare(b.name)))
+      d.addOption(p.gid, p.name);
+    if (this.projectGid && !projects.some((p) => p.gid === this.projectGid)) {
+      d.addOption(this.projectGid, `Project ${this.projectGid}`);
+    }
+    d.setValue(this.projectGid);
+    d.setDisabled(false);
+  }
+  buildNotes() {
+    let notes = this.notes.trim();
+    const file = this.opts.sourceFile;
+    if (this.linkBack && file) {
+      const uri = `obsidian://open?vault=${encodeURIComponent(this.app.vault.getName())}&file=${encodeURIComponent(file.path)}`;
+      notes = (notes ? notes + "\n\n" : "") + `From Obsidian note \u201C${file.basename}\u201D: ${uri}`;
+    }
+    return notes || void 0;
+  }
+  async submit() {
+    var _a, _b, _c, _d, _e, _f;
+    if (this.submitting)
+      return;
+    const name = this.name.trim();
+    if (!name) {
+      new import_obsidian3.Notice("Give the task a name first.");
+      return;
+    }
+    if (this.dueOn && !/^\d{4}-\d{2}-\d{2}$/.test(this.dueOn)) {
+      new import_obsidian3.Notice("Due date should look like 2026-07-15.");
+      return;
+    }
+    if (!this.assigneeGid) {
+      new import_obsidian3.Notice("Pick an assignee from the list, or type \u201Cme\u201D.");
+      return;
+    }
+    this.submitting = true;
+    (_a = this.createBtn) == null ? void 0 : _a.setText("Creating\u2026");
+    (_b = this.createBtn) == null ? void 0 : _b.setAttr("disabled", "true");
+    try {
+      const task = await this.plugin.api.createTask({
+        name,
+        notes: this.buildNotes(),
+        due_on: this.dueOn || void 0,
+        workspace: this.projectGid ? void 0 : this.workspaceGid || void 0,
+        projects: this.projectGid ? [this.projectGid] : void 0,
+        assignee: this.assigneeGid
+      });
+      new import_obsidian3.Notice(`Created \u201C${task.name}\u201D`);
+      this.plugin.events.trigger("tasks-changed");
+      (_d = (_c = this.opts).onCreated) == null ? void 0 : _d.call(_c, task, this.insertMode);
+      this.close();
+    } catch (e) {
+      new import_obsidian3.Notice("Couldn't create the task: " + errorMessage(e));
+      this.submitting = false;
+      (_e = this.createBtn) == null ? void 0 : _e.setText("Create task");
+      (_f = this.createBtn) == null ? void 0 : _f.removeAttribute("disabled");
+    }
+  }
+  onClose() {
+    this.contentEl.empty();
+  }
+};
+
+// src/modals/TaskSearchModal.ts
+var import_obsidian4 = require("obsidian");
+var TaskSearchModal = class extends import_obsidian4.SuggestModal {
+  constructor(plugin, onSelect) {
+    super(plugin.app);
+    this.plugin = plugin;
+    this.onSelect = onSelect;
+    this.myTasks = null;
+    this.searchToken = 0;
+    this.setPlaceholder("Search Asana tasks\u2026");
+    this.setInstructions([
+      { command: "\u2191\u2193", purpose: "to navigate" },
+      { command: "\u21B5", purpose: "to choose" },
+      { command: "esc", purpose: "to dismiss" }
+    ]);
+    this.emptyStateText = "No matching tasks.";
+    void this.preload();
+  }
+  async preload() {
+    const ws = this.plugin.settings.defaultWorkspaceGid;
+    if (!ws)
+      return;
+    try {
+      this.myTasks = await this.plugin.api.getMyTasks(ws);
+      if (!this.inputEl.value.trim())
+        this.inputEl.dispatchEvent(new Event("input"));
+    } catch (e) {
+      this.myTasks = [];
+    }
+  }
+  async getSuggestions(query) {
+    var _a;
+    const q = query.trim();
+    if (q.length < 2) {
+      if (!q || !this.myTasks)
+        return (_a = this.myTasks) != null ? _a : [];
+      return this.myTasks.filter((t) => t.name.toLowerCase().includes(q.toLowerCase()));
+    }
+    const token = ++this.searchToken;
+    await new Promise((r) => window.setTimeout(r, 250));
+    if (token !== this.searchToken)
+      return [];
+    const ws = this.plugin.settings.defaultWorkspaceGid;
+    if (!ws) {
+      new import_obsidian4.Notice("Choose a workspace in the plugin settings first.");
+      return [];
+    }
+    try {
+      return await this.plugin.api.searchTasks(ws, q);
+    } catch (e) {
+      if (token === this.searchToken)
+        new import_obsidian4.Notice("Search failed: " + errorMessage(e));
+      return [];
+    }
+  }
+  renderSuggestion(task, el) {
+    var _a;
+    el.addClass("asana-suggestion");
+    if (task.completed)
+      el.addClass("is-complete");
+    el.createDiv({ cls: "asana-suggestion-title", text: task.name });
+    const parts = [];
+    if ((_a = task.projects) == null ? void 0 : _a.length)
+      parts.push(task.projects.map((p) => p.name).join(", "));
+    if (task.due_on)
+      parts.push("Due " + formatDue(task.due_on, localToday()));
+    if (task.completed)
+      parts.push("Completed");
+    if (parts.length)
+      el.createEl("small", { text: parts.join(" \xB7 ") });
+  }
+  onChooseSuggestion(task) {
+    void this.onSelect(task);
+  }
+};
+
+// src/ui/components.ts
+var import_obsidian5 = require("obsidian");
+function chip(parent, icon, text, cls = "") {
+  const el = parent.createSpan({ cls: ("asana-chip " + cls).trim() });
+  if (icon)
+    (0, import_obsidian5.setIcon)(el.createSpan({ cls: "asana-chip-icon" }), icon);
+  el.createSpan({ cls: "asana-chip-text", text });
+  return el;
+}
+function dueChip(parent, task, today, withIcon = true) {
+  if (!task.due_on)
+    return null;
+  const bucket = task.completed ? "done" : dueBucket(task.due_on, today);
+  const el = chip(parent, withIcon ? "calendar" : null, formatDue(task.due_on, today), `asana-due is-${bucket}`);
+  (0, import_obsidian5.setTooltip)(el, `Due ${task.due_on}`);
+  return el;
+}
+function asanaColorClass(color) {
+  if (!color || color === "none")
+    return "";
+  return "asana-color-" + color.replace(/[^a-z-]/g, "");
+}
+function customFieldPill(parent, cf) {
+  var _a;
+  if (!cf.display_value)
+    return;
+  const pill = parent.createSpan({ cls: "asana-field" });
+  pill.createSpan({ cls: "asana-field-name", text: cf.name });
+  pill.createSpan({
+    cls: ("asana-field-value " + asanaColorClass((_a = cf.enum_value) == null ? void 0 : _a.color)).trim(),
+    text: cf.display_value
+  });
+}
+function iconButton(parent, icon, label, onClick) {
+  const btn = parent.createDiv({ cls: "clickable-icon asana-icon-button", attr: { role: "button", tabindex: "0" } });
+  (0, import_obsidian5.setIcon)(btn, icon);
+  (0, import_obsidian5.setTooltip)(btn, label);
+  btn.setAttr("aria-label", label);
+  btn.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    onClick();
+  });
+  btn.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      onClick();
+    }
+  });
+  return btn;
+}
+function taskCheckbox(parent, task, plugin, rowEl) {
+  const cb = parent.createEl("input", {
+    type: "checkbox",
+    cls: "task-list-item-checkbox asana-checkbox",
+    attr: { "aria-label": `${task.completed ? "Reopen" : "Complete"} \u201C${task.name}\u201D` }
+  });
+  cb.checked = task.completed;
+  cb.addEventListener("click", (e) => e.stopPropagation());
+  cb.addEventListener("change", () => {
+    const want = cb.checked;
+    rowEl.toggleClass("is-complete", want);
+    cb.disabled = true;
+    void plugin.setTaskCompleted(task.gid, want, { notify: false }).then((ok) => {
+      cb.disabled = false;
+      if (!ok) {
+        cb.checked = !want;
+        rowEl.toggleClass("is-complete", !want);
+      } else {
+        task.completed = want;
+      }
+    });
+  });
+  return cb;
+}
+function renderTaskRow(parent, task, plugin, opts) {
+  var _a, _b;
+  const row = parent.createDiv({ cls: "asana-row" });
+  if (task.completed)
+    row.addClass("is-complete");
+  taskCheckbox(row, task, plugin, row);
+  const body = row.createDiv({ cls: "asana-row-body" });
+  body.createEl("a", {
+    text: task.name || "Untitled task",
+    href: task.permalink_url,
+    cls: "asana-row-name external-link",
+    attr: { target: "_blank", rel: "noopener" }
+  });
+  const subParts = [];
+  if (opts.showProject && ((_a = task.projects) == null ? void 0 : _a.length))
+    subParts.push(task.projects[0].name);
+  if (opts.showAssignee && task.assignee)
+    subParts.push(task.assignee.name);
+  if (subParts.length)
+    body.createDiv({ cls: "asana-row-sub", text: subParts.join(" \xB7 ") });
+  const meta = row.createDiv({ cls: "asana-row-meta" });
+  if (((_b = task.num_subtasks) != null ? _b : 0) > 0) {
+    const s = chip(meta, "list-tree", String(task.num_subtasks), "asana-subtle");
+    (0, import_obsidian5.setTooltip)(s, `${task.num_subtasks} subtasks`);
+  }
+  dueChip(meta, task, opts.today, false);
+  return row;
+}
+function renderError(parent, e, onRetry) {
+  const box = parent.createDiv({ cls: "asana-error" });
+  (0, import_obsidian5.setIcon)(box.createSpan({ cls: "asana-error-icon" }), "alert-circle");
+  box.createSpan({ cls: "asana-error-text", text: errorMessage(e) });
+  if (onRetry) {
+    const b = box.createEl("button", { text: "Retry", cls: "mod-muted" });
+    b.addEventListener("click", onRetry);
+  }
+}
+function renderWarnings(parent, warnings) {
+  if (!warnings.length)
+    return;
+  const warn = parent.createDiv({ cls: "asana-warning" });
+  (0, import_obsidian5.setIcon)(warn.createSpan({ cls: "asana-warning-icon" }), "alert-triangle");
+  const list = warn.createDiv();
+  for (const w of warnings)
+    list.createDiv({ text: w });
+}
+function renderSetupCard(parent, plugin, needsToken) {
+  const box = parent.createDiv({ cls: "asana-setup" });
+  const head = box.createDiv({ cls: "asana-setup-head" });
+  (0, import_obsidian5.setIcon)(head.createSpan({ cls: "asana-setup-icon" }), "plug");
+  head.createSpan({ cls: "asana-setup-title", text: "Connect to Asana" });
+  box.createDiv({
+    cls: "asana-setup-text",
+    text: needsToken ? "Add a personal access token in the plugin settings to show your tasks here." : "Choose a workspace in the plugin settings to show your tasks here."
+  });
+  const btn = box.createEl("button", { text: "Open settings", cls: "mod-cta" });
+  btn.addEventListener("click", () => plugin.openSettings());
+}
+function renderSkeleton(parent, rows = 3) {
+  const sk = parent.createDiv({ cls: "asana-skeleton", attr: { "aria-busy": "true", "aria-label": "Loading" } });
+  for (let i = 0; i < rows; i++)
+    sk.createDiv({ cls: "asana-skeleton-line" });
+}
+
+// src/renderers/AsanaBlock.ts
+var import_obsidian6 = require("obsidian");
+var AsanaBlock = class extends import_obsidian6.MarkdownRenderChild {
+  constructor(containerEl, plugin) {
+    super(containerEl);
+    this.plugin = plugin;
+    this.hasRendered = false;
+    this.renderToken = 0;
+  }
+  onload() {
+    void this.refresh();
+    const later = (0, import_obsidian6.debounce)(() => void this.refresh(), 800, true);
+    this.registerEvent(this.plugin.events.on("tasks-changed", later));
+    this.registerEvent(this.plugin.events.on("settings-changed", later));
+  }
+  /** Problems with the block's own source, shown even when loading fails. */
+  warnings() {
+    return [];
+  }
+  /** Whether this block can only work with a default workspace configured. */
+  needsWorkspace() {
+    return false;
+  }
+  skeletonRows() {
+    return 3;
+  }
+  async refresh() {
+    const token = ++this.renderToken;
+    const el = this.containerEl;
+    const { api, settings } = this.plugin;
+    const needsToken = !api.hasToken;
+    if (needsToken || this.needsWorkspace() && !settings.defaultWorkspaceGid) {
+      this.hasRendered = false;
+      el.empty();
+      renderWarnings(el, this.warnings());
+      renderSetupCard(el, this.plugin, needsToken);
+      return;
+    }
+    if (!this.hasRendered) {
+      el.empty();
+      renderSkeleton(el, this.skeletonRows());
+    } else {
+      el.addClass("asana-is-refreshing");
+    }
+    try {
+      const draw = await this.fetchData();
+      if (token !== this.renderToken)
+        return;
+      el.empty();
+      draw(el);
+      this.hasRendered = true;
+    } catch (e) {
+      if (token !== this.renderToken)
+        return;
+      el.empty();
+      renderWarnings(el, this.warnings());
+      renderError(el, e, () => void this.refresh());
+    } finally {
+      if (token === this.renderToken)
+        el.removeClass("asana-is-refreshing");
+    }
+  }
+};
+
+// src/renderers/TaskEmbedRenderer.ts
+var NOTES_PREVIEW = 280;
+var TaskEmbedRenderer = class extends AsanaBlock {
+  constructor(containerEl, source, plugin) {
+    super(containerEl, plugin);
+    this.source = source;
+    this.subtasksOpen = false;
+    this.notesExpanded = false;
+  }
+  skeletonRows() {
+    return 2;
+  }
+  async fetchData() {
+    const raw = this.source.trim();
+    const gid = resolveGid(raw);
+    if (!gid)
+      throw new Error(`Couldn't find a task ID in \u201C${raw || "(empty block)"}\u201D. Paste a task URL or GID.`);
+    const task = await this.plugin.api.getTask(gid);
+    return (el) => this.renderTask(el, task);
+  }
+  renderTask(el, task) {
+    var _a, _b, _c, _d, _e;
+    const today = localToday();
+    const card = el.createDiv({ cls: "asana-card asana-embed" });
+    if (task.completed)
+      card.addClass("is-complete");
+    const header = card.createDiv({ cls: "asana-embed-header" });
+    taskCheckbox(header, task, this.plugin, card);
+    header.createEl("a", {
+      text: task.name || "Untitled task",
+      href: task.permalink_url,
+      cls: "asana-embed-title external-link",
+      attr: { target: "_blank", rel: "noopener" }
+    });
+    iconButton(header, "external-link", "Open in Asana", () => window.open(task.permalink_url));
+    const meta = card.createDiv({ cls: "asana-chips" });
+    if (task.assignee)
+      chip(meta, "user", task.assignee.name);
+    dueChip(meta, task, today);
+    for (const p of (_a = task.projects) != null ? _a : [])
+      chip(meta, "folder", p.name);
+    for (const t of (_b = task.tags) != null ? _b : [])
+      chip(meta, "tag", t.name);
+    const fields = ((_c = task.custom_fields) != null ? _c : []).filter((cf) => cf.display_value);
+    if (fields.length) {
+      const wrap = card.createDiv({ cls: "asana-fields" });
+      for (const cf of fields)
+        customFieldPill(wrap, cf);
+    }
+    if ((_d = task.notes) == null ? void 0 : _d.trim())
+      this.renderNotes(card, task.notes.trim());
+    if (((_e = task.num_subtasks) != null ? _e : 0) > 0)
+      this.renderSubtasks(card, task);
+  }
+  renderNotes(card, notes) {
+    const wrap = card.createDiv({ cls: "asana-embed-notes" });
+    const long = notes.length > NOTES_PREVIEW;
+    const text = wrap.createDiv({ cls: "asana-embed-notes-text" });
+    const draw = () => {
+      text.setText(long && !this.notesExpanded ? notes.slice(0, NOTES_PREVIEW).trimEnd() + "\u2026" : notes);
+    };
+    draw();
+    if (long) {
+      const toggle = wrap.createEl("button", { cls: "asana-link-button", text: this.notesExpanded ? "Show less" : "Show more" });
+      toggle.addEventListener("click", () => {
+        this.notesExpanded = !this.notesExpanded;
+        toggle.setText(this.notesExpanded ? "Show less" : "Show more");
+        draw();
+      });
+    }
+  }
+  renderSubtasks(card, task) {
+    const details = card.createEl("details", { cls: "asana-subtasks" });
+    details.open = this.subtasksOpen;
+    details.createEl("summary", { text: `${task.num_subtasks} subtask${task.num_subtasks === 1 ? "" : "s"}` });
+    const list = details.createDiv({ cls: "asana-list" });
+    let loaded = false;
+    const load = async () => {
+      var _a;
+      if (loaded)
+        return;
+      loaded = true;
+      list.setText("Loading\u2026");
+      try {
+        const subs = await this.plugin.api.getSubtasks(task.gid);
+        list.empty();
+        const done = subs.filter((s) => s.completed).length;
+        (_a = details.querySelector("summary")) == null ? void 0 : _a.setText(`Subtasks \xB7 ${done}/${subs.length} done`);
+        for (const s of subs)
+          renderTaskRow(list, s, this.plugin, { today: localToday(), showAssignee: true });
+      } catch (e) {
+        loaded = false;
+        list.setText(errorMessage(e));
+      }
+    };
+    details.addEventListener("toggle", () => {
+      this.subtasksOpen = details.open;
+      if (details.open)
+        void load();
+    });
+    if (details.open)
+      void load();
+  }
+};
+
+// src/util/filter.ts
+function applyListOptions(tasks, opts, showCompleted, today) {
+  let out = tasks.slice();
+  if (!showCompleted)
+    out = out.filter((t) => !t.completed);
+  if (opts.section) {
+    const want = opts.section.toLowerCase();
+    out = out.filter(
+      (t) => {
+        var _a;
+        return ((_a = t.memberships) != null ? _a : []).some(
+          (m) => {
+            var _a2, _b;
+            return ((_a2 = m.section) == null ? void 0 : _a2.name.toLowerCase()) === want && (!opts.projectGid || ((_b = m.project) == null ? void 0 : _b.gid) === opts.projectGid);
+          }
+        );
+      }
+    );
+  }
+  if (opts.tag) {
+    const want = opts.tag.replace(/^#/, "").toLowerCase();
+    out = out.filter((t) => {
+      var _a;
+      return ((_a = t.tags) != null ? _a : []).some((tag) => tag.name.toLowerCase() === want);
+    });
+  }
+  if (opts.due) {
+    const weekEnd = addDays(today, 6);
+    out = out.filter((t) => {
+      const b = dueBucket(t.due_on, today);
+      switch (opts.due) {
+        case "overdue":
+          return b === "overdue";
+        case "today":
+          return b === "today";
+        case "this-week":
+          return !!t.due_on && t.due_on <= weekEnd;
+        case "next-7-days":
+          return !!t.due_on && t.due_on >= today && t.due_on <= weekEnd;
+        case "no-date":
+          return b === "none";
+        default:
+          return true;
+      }
+    });
+  }
+  out = sortTasks(out, opts.sort);
+  if (opts.limit)
+    out = out.slice(0, opts.limit);
+  return out;
+}
+function sortTasks(tasks, sort) {
+  const out = tasks.slice();
+  switch (sort) {
+    case "due":
+      return out.sort((a, b) => {
+        if (a.due_on === b.due_on)
+          return 0;
+        if (!a.due_on)
+          return 1;
+        if (!b.due_on)
+          return -1;
+        return a.due_on < b.due_on ? -1 : 1;
+      });
+    case "name":
+      return out.sort((a, b) => a.name.localeCompare(b.name));
+    case "created":
+      return out.sort((a, b) => a.created_at < b.created_at ? 1 : -1);
+    default:
+      return out;
+  }
+}
+function groupByDue(tasks, today) {
+  const groups = { overdue: [], today: [], upcoming: [], none: [] };
+  for (const t of sortTasks(tasks, "due"))
+    groups[dueBucket(t.due_on, today)].push(t);
+  return groups;
+}
+
+// src/renderers/TaskListRenderer.ts
+var TaskListRenderer = class extends AsanaBlock {
+  constructor(containerEl, source, plugin) {
+    super(containerEl, plugin);
+    this.source = source;
+  }
+  parsed() {
+    return parseListOptions(this.source, this.plugin.settings.defaultWorkspaceGid);
+  }
+  warnings() {
+    return this.parsed().errors;
+  }
+  needsWorkspace() {
+    const { options } = this.parsed();
+    return options.mode === "my-tasks" && !options.workspaceGid;
+  }
+  async fetchData() {
+    var _a;
+    const { options, errors } = this.parsed();
+    const showCompleted = (_a = options.showCompleted) != null ? _a : this.plugin.settings.showCompletedTasks;
+    let tasks;
+    if (options.mode === "project" && options.projectGid) {
+      tasks = await this.plugin.api.getProjectTasks(options.projectGid, showCompleted);
+    } else if (options.mode === "project") {
+      tasks = [];
+    } else if (options.workspaceGid) {
+      tasks = await this.plugin.api.getMyTasks(options.workspaceGid, showCompleted);
+    } else {
+      throw new Error('No workspace selected. Pick one in the plugin settings, or add "workspace: <gid>" to this block.');
+    }
+    const today = localToday();
+    const visible = applyListOptions(tasks, options, showCompleted, today);
+    return (el) => this.renderList(el, visible, options, errors, today);
+  }
+  renderList(el, tasks, options, errors, today) {
+    const card = el.createDiv({ cls: "asana-card asana-list-block" });
+    const header = card.createDiv({ cls: "asana-card-header" });
+    const titleText = options.title || (options.mode === "project" ? "Project tasks" : "My tasks");
+    header.createDiv({ cls: "asana-card-title", text: titleText });
+    header.createSpan({ cls: "asana-count", text: String(tasks.length) });
+    const actions = header.createDiv({ cls: "asana-card-actions" });
+    iconButton(actions, "plus", "Create task", () => {
+      const m = new CreateTaskModal(this.plugin);
+      if (options.mode === "project" && options.projectGid)
+        m.projectGid = options.projectGid;
+      m.open();
+    });
+    iconButton(actions, "refresh-cw", "Refresh", () => {
+      this.plugin.api.clearCache();
+      void this.refresh();
+    });
+    renderWarnings(card, errors);
+    if (tasks.length === 0) {
+      card.createDiv({ cls: "asana-empty", text: "Nothing here \u2014 no tasks match." });
+      return;
+    }
+    const list = card.createDiv({ cls: "asana-list" });
+    for (const t of tasks) {
+      renderTaskRow(list, t, this.plugin, {
+        today,
+        showProject: options.mode === "my-tasks",
+        showAssignee: options.mode === "project"
+      });
+    }
+  }
+};
+
+// src/settings.ts
+var import_obsidian7 = require("obsidian");
+var AsanaSettingTab = class extends import_obsidian7.PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     this.plugin = plugin;
+    this.workspaces = null;
+    this.connectedAs = null;
+    this.connectError = null;
+  }
+  async connect() {
+    var _a, _b, _c, _d;
+    try {
+      const me = await this.plugin.api.getMe();
+      this.connectedAs = me.name;
+      this.connectError = null;
+      this.workspaces = me.workspaces;
+      const s = this.plugin.settings;
+      if (!me.workspaces.some((w) => w.gid === s.defaultWorkspaceGid)) {
+        s.defaultWorkspaceGid = (_b = (_a = me.workspaces[0]) == null ? void 0 : _a.gid) != null ? _b : "";
+        s.defaultWorkspaceName = (_d = (_c = me.workspaces[0]) == null ? void 0 : _c.name) != null ? _d : "";
+        s.defaultProjectGid = "";
+        s.defaultProjectName = "";
+        await this.plugin.saveSettings();
+      }
+    } catch (e) {
+      this.connectedAs = null;
+      this.workspaces = null;
+      this.connectError = errorMessage(e);
+    }
   }
   display() {
     const { containerEl } = this;
+    const s = this.plugin.settings;
     containerEl.empty();
-    new import_obsidian2.Setting(containerEl).setName("Personal Access Token").setDesc("Create one at Account Settings \u2192 Apps \u2192 Personal Access Tokens in Asana.").addText(
-      (text) => text.setPlaceholder("0/xxxxxxxxxxxxxxxxxxxxxxxxxxxx").setValue(this.plugin.settings.pat).onChange(async (value) => {
-        this.plugin.settings.pat = value.trim();
-        await this.plugin.saveSettings();
+    const tokenSetting = new import_obsidian7.Setting(containerEl).setName("Personal access token");
+    const desc = tokenSetting.descEl;
+    desc.appendText("Create one in Asana under ");
+    desc.createEl("a", { text: "Developer console \u2192 Personal access tokens", href: "https://app.asana.com/0/my-apps" });
+    desc.appendText(
+      this.plugin.usesSecretStorage ? ". Stored in Obsidian's secure storage, not in the vault." : ". Stored in this vault's plugin data (data.json), so don't sync it publicly."
+    );
+    let pending = this.plugin.getToken();
+    tokenSetting.addText((t) => {
+      t.inputEl.type = "password";
+      t.inputEl.autocomplete = "off";
+      t.setPlaceholder("2/1234\u2026").setValue(pending).onChange((v) => pending = v.trim());
+    });
+    tokenSetting.addButton(
+      (b) => b.setButtonText(this.connectedAs ? "Reconnect" : "Connect").setCta().onClick(async () => {
+        b.setButtonText("Connecting\u2026").setDisabled(true);
+        await this.plugin.setToken(pending);
+        this.plugin.api.clearCache();
+        await this.connect();
+        if (this.connectedAs)
+          new import_obsidian7.Notice(`Connected to Asana as ${this.connectedAs}`);
+        this.display();
       })
     );
-    new import_obsidian2.Setting(containerEl).setName("Verify connection").setDesc("Test your PAT and load available workspaces.").addButton(
-      (btn) => btn.setButtonText("Connect").setCta().onClick(async () => {
+    const status = containerEl.createDiv({ cls: "asana-settings-status" });
+    if (this.connectedAs) {
+      status.addClass("is-ok");
+      status.setText(`\u2713 Connected as ${this.connectedAs}`);
+    } else if (this.connectError) {
+      status.addClass("is-error");
+      status.setText(this.connectError);
+    } else if (!this.plugin.getToken()) {
+      status.setText("Not connected yet.");
+    } else {
+      status.setText("Checking connection\u2026");
+      void this.connect().then(() => this.display());
+    }
+    new import_obsidian7.Setting(containerEl).setName("Defaults").setHeading();
+    new import_obsidian7.Setting(containerEl).setName("Workspace").setDesc("Used by the sidebar, search, and blocks that don't name one.").addDropdown((d) => {
+      var _a;
+      const list = (_a = this.workspaces) != null ? _a : s.defaultWorkspaceGid ? [{ gid: s.defaultWorkspaceGid, name: s.defaultWorkspaceName || s.defaultWorkspaceGid }] : [];
+      if (!list.length)
+        d.addOption("", "Connect first");
+      for (const w of list)
+        d.addOption(w.gid, w.name);
+      d.setValue(s.defaultWorkspaceGid).setDisabled(!this.workspaces);
+      d.onChange(async (v) => {
+        var _a2, _b;
+        s.defaultWorkspaceGid = v;
+        s.defaultWorkspaceName = (_b = (_a2 = list.find((w) => w.gid === v)) == null ? void 0 : _a2.name) != null ? _b : "";
+        s.defaultProjectGid = "";
+        s.defaultProjectName = "";
+        await this.plugin.saveSettings();
+        this.display();
+      });
+    });
+    new import_obsidian7.Setting(containerEl).setName("Project for new tasks").setDesc("Pre-selected in the create-task dialog.").addDropdown((d) => {
+      d.addOption(s.defaultProjectGid, s.defaultProjectName || (s.defaultProjectGid ? s.defaultProjectGid : "No project"));
+      d.setValue(s.defaultProjectGid);
+      d.setDisabled(true);
+      d.onChange(async (v) => {
         var _a, _b;
-        btn.setButtonText("Connecting\u2026").setDisabled(true);
-        try {
-          const api = new AsanaAPI(this.plugin.settings.pat);
-          const me = await api.getMe();
-          new import_obsidian2.Notice(`Connected as ${me.name}`);
-          this.plugin.settings.defaultWorkspaceGid = this.plugin.settings.defaultWorkspaceGid || ((_a = me.workspaces[0]) == null ? void 0 : _a.gid) || "";
-          this.plugin.settings.defaultWorkspaceName = this.plugin.settings.defaultWorkspaceName || ((_b = me.workspaces[0]) == null ? void 0 : _b.name) || "";
-          await this.plugin.saveSettings();
-          this.display();
-        } catch (e) {
-          new import_obsidian2.Notice(`Connection failed: ${errorMessage(e)}`);
-        } finally {
-          btn.setButtonText("Connect").setDisabled(false);
-        }
-      })
-    );
-    new import_obsidian2.Setting(containerEl).setName("Defaults").setHeading();
-    new import_obsidian2.Setting(containerEl).setName("Default workspace GID").setDesc("Workspace GID to use when none is specified in a code block. Find it in your Asana URL.").addText(
-      (text) => text.setPlaceholder("123456789").setValue(this.plugin.settings.defaultWorkspaceGid).onChange(async (value) => {
-        this.plugin.settings.defaultWorkspaceGid = value.trim();
+        s.defaultProjectGid = v;
+        s.defaultProjectName = v ? (_b = (_a = d.selectEl.selectedOptions[0]) == null ? void 0 : _a.text) != null ? _b : "" : "";
         await this.plugin.saveSettings();
-      })
-    );
-    new import_obsidian2.Setting(containerEl).setName("Default workspace name").setDesc("Display name for the default workspace.").addText(
-      (text) => text.setPlaceholder("My Organisation").setValue(this.plugin.settings.defaultWorkspaceName).onChange(async (value) => {
-        this.plugin.settings.defaultWorkspaceName = value.trim();
-        await this.plugin.saveSettings();
-      })
-    );
-    new import_obsidian2.Setting(containerEl).setName("Default project GID").setDesc("Pre-selected project GID when creating tasks. Leave blank for workspace-level tasks.").addText(
-      (text) => text.setPlaceholder("987654321").setValue(this.plugin.settings.defaultProjectGid).onChange(async (value) => {
-        this.plugin.settings.defaultProjectGid = value.trim();
-        await this.plugin.saveSettings();
-      })
-    );
-    new import_obsidian2.Setting(containerEl).setName("Default assignee").setDesc('Use "me" to assign to yourself, or paste a user GID.').addText(
-      (text) => text.setPlaceholder("me").setValue(this.plugin.settings.defaultAssignee).onChange(async (value) => {
-        this.plugin.settings.defaultAssignee = value.trim();
-        await this.plugin.saveSettings();
-      })
-    );
-    new import_obsidian2.Setting(containerEl).setName("Display").setHeading();
-    new import_obsidian2.Setting(containerEl).setName("Show completed tasks in lists").setDesc("When enabled, task list views will include completed tasks.").addToggle(
-      (toggle) => toggle.setValue(this.plugin.settings.showCompletedTasks).onChange(async (value) => {
-        this.plugin.settings.showCompletedTasks = value;
-        await this.plugin.saveSettings();
-      })
-    );
-    new import_obsidian2.Setting(containerEl).setName("Task list refresh interval (seconds)").setDesc("How often the task list sidebar auto-refreshes. Set to 0 to disable.").addText(
-      (text) => text.setPlaceholder("300").setValue(String(this.plugin.settings.taskListRefreshInterval)).onChange(async (value) => {
-        const n = parseInt(value);
-        if (!isNaN(n)) {
-          this.plugin.settings.taskListRefreshInterval = n;
+      });
+      if (this.workspaces && s.defaultWorkspaceGid)
+        void this.fillProjects(d);
+    });
+    new import_obsidian7.Setting(containerEl).setName("Assignee for new tasks").setDesc("Type a name to search, or \u201Cme\u201D.").addText((t) => {
+      t.setPlaceholder("me").setValue(s.defaultAssignee === "me" ? "me" : s.defaultAssignee);
+      t.onChange(async (v) => {
+        const val = v.trim();
+        if (!val || val.toLowerCase() === "me" || /^\d+$/.test(val)) {
+          s.defaultAssignee = !val || val.toLowerCase() === "me" ? "me" : val;
           await this.plugin.saveSettings();
         }
+      });
+      new UserSuggest(this.app, t.inputEl, this.plugin.api, () => s.defaultWorkspaceGid, (u) => {
+        s.defaultAssignee = u.gid;
+        void this.plugin.saveSettings();
+      });
+    });
+    new import_obsidian7.Setting(containerEl).setName("Behaviour").setHeading();
+    new import_obsidian7.Setting(containerEl).setName("Sync checkboxes in notes").setDesc("Ticking a checklist item that contains an Asana task link completes the task in Asana, and unticking reopens it.").addToggle(
+      (t) => t.setValue(s.syncCheckboxLines).onChange(async (v) => {
+        s.syncCheckboxLines = v;
+        await this.plugin.saveSettings();
       })
     );
+    new import_obsidian7.Setting(containerEl).setName("Link new tasks back to the note").setDesc("When creating a task from a note, add an Obsidian link to the task description by default.").addToggle(
+      (t) => t.setValue(s.linkBackToNote).onChange(async (v) => {
+        s.linkBackToNote = v;
+        await this.plugin.saveSettings();
+      })
+    );
+    new import_obsidian7.Setting(containerEl).setName("Display").setHeading();
+    new import_obsidian7.Setting(containerEl).setName("Show recently completed tasks").setDesc("Include tasks completed in the last 14 days in lists and the sidebar. Blocks can override with show-completed.").addToggle(
+      (t) => t.setValue(s.showCompletedTasks).onChange(async (v) => {
+        s.showCompletedTasks = v;
+        await this.plugin.saveSettings();
+      })
+    );
+    new import_obsidian7.Setting(containerEl).setName("Sidebar refresh interval").setDesc("In minutes. 0 turns auto-refresh off.").addText((t) => {
+      t.inputEl.type = "number";
+      t.inputEl.min = "0";
+      t.inputEl.addClass("asana-number-input");
+      t.setValue(String(Math.round(s.taskListRefreshInterval / 60))).onChange(async (v) => {
+        const n = Number(v);
+        if (Number.isFinite(n) && n >= 0) {
+          s.taskListRefreshInterval = Math.round(n * 60);
+          await this.plugin.saveSettings();
+        }
+      });
+    });
+    new import_obsidian7.Setting(containerEl).setName("Support").setHeading();
+    new import_obsidian7.Setting(containerEl).setName("Buy me a coffee").setDesc("Asana Connect is free and built by one person. If it saves you time, a coffee helps keep it going.").addButton(
+      (btn) => btn.setButtonText("Buy me a coffee").onClick(() => {
+        window.open("https://buymeacoffee.com/notenerd", "_blank");
+      })
+    );
+  }
+  async fillProjects(d) {
+    const s = this.plugin.settings;
+    let projects = [];
+    try {
+      projects = await this.plugin.api.getProjects(s.defaultWorkspaceGid);
+    } catch (e) {
+      return;
+    }
+    d.selectEl.empty();
+    d.addOption("", "No project");
+    for (const p of projects.slice().sort((a, b) => a.name.localeCompare(b.name)))
+      d.addOption(p.gid, p.name);
+    d.setValue(s.defaultProjectGid);
+    d.setDisabled(false);
   }
 };
 
@@ -213,681 +1417,306 @@ var DEFAULT_SETTINGS = {
   defaultProjectName: "",
   defaultAssignee: "me",
   showCompletedTasks: false,
-  taskListRefreshInterval: 300
-};
-
-// src/renderers/TaskEmbedRenderer.ts
-var import_obsidian3 = require("obsidian");
-var TaskEmbedRenderer = class extends import_obsidian3.MarkdownRenderChild {
-  constructor(containerEl, source, settings) {
-    super(containerEl);
-    this.source = source;
-    this.settings = settings;
-  }
-  onload() {
-    void this.render();
-  }
-  async render() {
-    this.containerEl.empty();
-    const loading = this.containerEl.createDiv({ cls: "asana-loading" });
-    loading.setText("Loading Asana task\u2026");
-    try {
-      const gid = this.resolveGid(this.source.trim());
-      if (!gid) {
-        this.renderError("Could not parse task ID from: " + this.source.trim());
-        return;
-      }
-      const api = new AsanaAPI(this.settings.pat);
-      const task = await api.getTask(gid);
-      this.containerEl.empty();
-      this.renderTask(task);
-    } catch (e) {
-      this.renderError(errorMessage(e));
-    }
-  }
-  resolveGid(raw) {
-    if (/^\d+$/.test(raw))
-      return raw;
-    const match = raw.match(/\/(\d+)\/?(?:\?|$|\/f)/);
-    return match ? match[1] : null;
-  }
-  renderTask(task) {
-    const wrap = this.containerEl.createDiv({ cls: "asana-task-embed" });
-    const header = wrap.createDiv({ cls: "asana-task-header" });
-    const checkbox = header.createEl("input", {
-      type: "checkbox",
-      cls: "asana-task-checkbox"
-    });
-    checkbox.checked = task.completed;
-    checkbox.addEventListener("change", () => {
-      void this.toggleComplete(task, checkbox, titleEl);
-    });
-    const titleEl = header.createEl("a", {
-      text: task.name,
-      href: task.permalink_url,
-      cls: "asana-task-title"
-    });
-    if (task.completed)
-      titleEl.addClass("asana-completed");
-    const meta = wrap.createDiv({ cls: "asana-task-meta" });
-    if (task.assignee) {
-      meta.createSpan({
-        cls: "asana-meta-chip asana-assignee",
-        text: `\u{1F464} ${task.assignee.name}`
-      });
-    }
-    if (task.due_on) {
-      const due = new Date(task.due_on);
-      const overdue = !task.completed && due < /* @__PURE__ */ new Date();
-      meta.createSpan({
-        cls: "asana-meta-chip asana-due" + (overdue ? " asana-overdue" : ""),
-        text: `\u{1F4C5} ${task.due_on}`
-      });
-    }
-    if (task.projects.length > 0) {
-      const proj = meta.createSpan({ cls: "asana-meta-chip asana-project" });
-      proj.setText("\u{1F4C1} " + task.projects.map((p) => p.name).join(", "));
-    }
-    if (task.notes) {
-      const notes = wrap.createDiv({ cls: "asana-task-notes" });
-      notes.setText(task.notes.length > 300 ? task.notes.slice(0, 300) + "\u2026" : task.notes);
-    }
-    if (task.custom_fields && task.custom_fields.length > 0) {
-      const fields = wrap.createDiv({ cls: "asana-custom-fields" });
-      for (const cf of task.custom_fields) {
-        if (!cf.display_value)
-          continue;
-        const row = fields.createDiv({ cls: "asana-cf-row" });
-        row.createSpan({ cls: "asana-cf-name", text: cf.name + ":" });
-        row.createSpan({ cls: "asana-cf-value", text: cf.display_value });
-      }
-    }
-  }
-  async toggleComplete(task, checkbox, titleEl) {
-    try {
-      const api = new AsanaAPI(this.settings.pat);
-      if (checkbox.checked) {
-        await api.completeTask(task.gid);
-      } else {
-        await api.uncompleteTask(task.gid);
-      }
-      titleEl.toggleClass("asana-completed", checkbox.checked);
-    } catch (e) {
-      checkbox.checked = !checkbox.checked;
-    }
-  }
-  renderError(msg) {
-    this.containerEl.empty();
-    const err = this.containerEl.createDiv({ cls: "asana-error" });
-    err.setText("Asana: " + msg);
-  }
-};
-
-// src/renderers/TaskListRenderer.ts
-var import_obsidian4 = require("obsidian");
-var TaskListRenderer = class extends import_obsidian4.MarkdownRenderChild {
-  constructor(containerEl, source, settings) {
-    super(containerEl);
-    this.source = source;
-    this.settings = settings;
-    this.options = this.parseOptions(source);
-  }
-  onload() {
-    void this.render();
-  }
-  parseOptions(source) {
-    const opts = {
-      mode: "my-tasks",
-      workspaceGid: this.settings.defaultWorkspaceGid
-    };
-    for (const line of source.split("\n")) {
-      const [key, ...rest] = line.split(":").map((s) => s.trim());
-      const value = rest.join(":").trim();
-      if (!value)
-        continue;
-      switch (key) {
-        case "mode":
-          opts.mode = value;
-          break;
-        case "project":
-          opts.projectGid = value;
-          break;
-        case "workspace":
-          opts.workspaceGid = value;
-          break;
-        case "limit":
-          opts.limit = parseInt(value) || 20;
-          break;
-        case "show-completed":
-          opts.showCompleted = value === "true";
-          break;
-        case "title":
-          opts.title = value.replace(/^["']|["']$/g, "");
-          break;
-      }
-    }
-    return opts;
-  }
-  async render() {
-    var _a;
-    this.containerEl.empty();
-    const loading = this.containerEl.createDiv({ cls: "asana-loading" });
-    loading.setText("Loading tasks\u2026");
-    try {
-      const api = new AsanaAPI(this.settings.pat);
-      let tasks = [];
-      if (this.options.mode === "project" && this.options.projectGid) {
-        tasks = await api.getProjectTasks(this.options.projectGid);
-      } else if (this.options.workspaceGid) {
-        tasks = await api.getMyTasks(this.options.workspaceGid);
-      } else {
-        throw new Error(
-          'No workspace GID set. Add "workspace: <gid>" to the block or configure a default in settings.'
-        );
-      }
-      const showCompleted = (_a = this.options.showCompleted) != null ? _a : this.settings.showCompletedTasks;
-      if (!showCompleted) {
-        tasks = tasks.filter((t) => !t.completed);
-      }
-      if (this.options.limit) {
-        tasks = tasks.slice(0, this.options.limit);
-      }
-      this.containerEl.empty();
-      this.renderList(tasks, api);
-    } catch (e) {
-      this.containerEl.empty();
-      const err = this.containerEl.createDiv({ cls: "asana-error" });
-      err.setText("Asana: " + errorMessage(e));
-    }
-  }
-  renderList(tasks, api) {
-    const wrap = this.containerEl.createDiv({ cls: "asana-task-list" });
-    const titleText = this.options.title || (this.options.mode === "project" ? "Project Tasks" : "My Tasks");
-    const titleRow = wrap.createDiv({ cls: "asana-list-header" });
-    titleRow.createEl("h4", { text: titleText, cls: "asana-list-title" });
-    const refreshBtn = titleRow.createEl("button", {
-      cls: "asana-refresh-btn",
-      title: "Refresh"
-    });
-    (0, import_obsidian4.setIcon)(refreshBtn, "refresh-cw");
-    refreshBtn.addEventListener("click", () => {
-      void this.render();
-    });
-    if (tasks.length === 0) {
-      wrap.createDiv({ cls: "asana-empty", text: "No tasks found." });
-      return;
-    }
-    const list = wrap.createEl("ul", { cls: "asana-task-list-items" });
-    for (const task of tasks) {
-      const li = list.createEl("li", { cls: "asana-task-list-item" });
-      const checkbox = li.createEl("input", {
-        type: "checkbox",
-        cls: "asana-task-checkbox"
-      });
-      checkbox.checked = task.completed;
-      const info = li.createDiv({ cls: "asana-task-list-info" });
-      const link = info.createEl("a", {
-        text: task.name,
-        href: task.permalink_url,
-        cls: "asana-task-list-name"
-      });
-      if (task.completed)
-        link.addClass("asana-completed");
-      const sub = info.createDiv({ cls: "asana-task-list-sub" });
-      if (task.due_on) {
-        const overdue = !task.completed && new Date(task.due_on) < /* @__PURE__ */ new Date();
-        sub.createSpan({
-          cls: "asana-meta-chip asana-due" + (overdue ? " asana-overdue" : ""),
-          text: task.due_on
-        });
-      }
-      if (task.assignee) {
-        sub.createSpan({ cls: "asana-meta-chip", text: task.assignee.name });
-      }
-      checkbox.addEventListener("change", () => {
-        void this.toggleComplete(task, checkbox, link, api);
-      });
-    }
-  }
-  async toggleComplete(task, checkbox, link, api) {
-    try {
-      if (checkbox.checked) {
-        await api.completeTask(task.gid);
-      } else {
-        await api.uncompleteTask(task.gid);
-      }
-      link.toggleClass("asana-completed", checkbox.checked);
-    } catch (e) {
-      checkbox.checked = !checkbox.checked;
-      new import_obsidian4.Notice("Failed to update task: " + errorMessage(e));
-    }
-  }
-};
-
-// src/modals/CreateTaskModal.ts
-var import_obsidian5 = require("obsidian");
-var CreateTaskModal = class extends import_obsidian5.Modal {
-  constructor(app, settings, onCreated) {
-    super(app);
-    this.settings = settings;
-    this.onCreated = onCreated;
-    this.name = "";
-    this.notes = "";
-    this.dueOn = "";
-    this.projectGid = "";
-    this.workspaceGid = "";
-    this.assignee = "";
-    this.workspaces = [];
-    this.workspaceGid = settings.defaultWorkspaceGid;
-    this.projectGid = settings.defaultProjectGid;
-    this.assignee = settings.defaultAssignee;
-  }
-  async onOpen() {
-    const { contentEl } = this;
-    contentEl.empty();
-    contentEl.createEl("h2", { text: "Create Asana Task" });
-    void this.loadWorkspacesAndProjects();
-    new import_obsidian5.Setting(contentEl).setName("Task name").setClass("asana-modal-required").addText((text) => text.setPlaceholder("Task name").setValue(this.name).onChange((v) => this.name = v));
-    new import_obsidian5.Setting(contentEl).setName("Description").addTextArea(
-      (ta) => ta.setPlaceholder("Optional description\u2026").setValue(this.notes).onChange((v) => this.notes = v)
-    );
-    new import_obsidian5.Setting(contentEl).setName("Due date").addText(
-      (text) => text.setPlaceholder("YYYY-MM-DD").setValue(this.dueOn).onChange((v) => this.dueOn = v)
-    );
-    new import_obsidian5.Setting(contentEl).setName("Assignee").setDesc('Use "me" for yourself, or paste a user GID.').addText(
-      (text) => text.setPlaceholder("me").setValue(this.assignee).onChange((v) => this.assignee = v)
-    );
-    new import_obsidian5.Setting(contentEl).setName("Workspace GID").setDesc("Leave blank to use the default workspace.").addText(
-      (text) => text.setPlaceholder(this.settings.defaultWorkspaceGid).setValue(this.workspaceGid).onChange((v) => {
-        this.workspaceGid = v;
-      })
-    );
-    new import_obsidian5.Setting(contentEl).setName("Project GID").setDesc("Optional. Leave blank for a workspace-level task.").addText(
-      (text) => text.setPlaceholder(this.settings.defaultProjectGid).setValue(this.projectGid).onChange((v) => this.projectGid = v)
-    );
-    new import_obsidian5.Setting(contentEl).addButton(
-      (btn) => btn.setButtonText("Create Task").setCta().onClick(async () => {
-        if (!this.name.trim()) {
-          new import_obsidian5.Notice("Task name is required.");
-          return;
-        }
-        btn.setButtonText("Creating\u2026").setDisabled(true);
-        try {
-          const api = new AsanaAPI(this.settings.pat);
-          const wsGid = this.workspaceGid || this.settings.defaultWorkspaceGid;
-          const projGid = this.projectGid || this.settings.defaultProjectGid;
-          const task = await api.createTask({
-            name: this.name.trim(),
-            notes: this.notes.trim() || void 0,
-            due_on: this.dueOn.trim() || void 0,
-            workspace: wsGid || void 0,
-            projects: projGid ? [projGid] : void 0,
-            assignee: this.assignee.trim() || "me"
-          });
-          new import_obsidian5.Notice(`Created: ${task.name}`);
-          if (this.onCreated) {
-            this.onCreated(task.permalink_url, task.name);
-          }
-          this.close();
-        } catch (e) {
-          new import_obsidian5.Notice("Failed to create task: " + errorMessage(e));
-          btn.setButtonText("Create Task").setDisabled(false);
-        }
-      })
-    );
-  }
-  async loadWorkspacesAndProjects() {
-    try {
-      const api = new AsanaAPI(this.settings.pat);
-      this.workspaces = await api.getWorkspaces();
-    } catch (e) {
-    }
-  }
-  onClose() {
-    this.contentEl.empty();
-  }
-};
-
-// src/modals/TaskSearchModal.ts
-var import_obsidian6 = require("obsidian");
-var TaskSearchModal = class extends import_obsidian6.SuggestModal {
-  constructor(app, settings, onSelect) {
-    super(app);
-    this.settings = settings;
-    this.onSelect = onSelect;
-    this.tasks = [];
-    this.searchToken = 0;
-    this.setPlaceholder("Search Asana tasks\u2026");
-    void this.preload();
-  }
-  async preload() {
-    try {
-      const api = new AsanaAPI(this.settings.pat);
-      this.tasks = await api.getMyTasks(this.settings.defaultWorkspaceGid);
-    } catch (e) {
-    }
-  }
-  async getSuggestions(query) {
-    const trimmed = query.trim();
-    if (trimmed.length < 2) {
-      return this.tasks;
-    }
-    const token = ++this.searchToken;
-    await new Promise((resolve) => window.setTimeout(resolve, 400));
-    if (token !== this.searchToken) {
-      return [];
-    }
-    try {
-      const api = new AsanaAPI(this.settings.pat);
-      return await api.searchTasks(this.settings.defaultWorkspaceGid, trimmed);
-    } catch (e) {
-      new import_obsidian6.Notice("Search failed: " + errorMessage(e));
-      return [];
-    }
-  }
-  renderSuggestion(task, el) {
-    el.createEl("div", { text: task.name });
-    if (task.projects.length > 0) {
-      el.createEl("small", { text: task.projects.map((p) => p.name).join(", ") });
-    }
-  }
-  onChooseSuggestion(task) {
-    void this.onSelect(task);
-  }
+  taskListRefreshInterval: 300,
+  syncCheckboxLines: true,
+  linkBackToNote: true
 };
 
 // src/views/TaskListView.ts
-var import_obsidian7 = require("obsidian");
+var import_obsidian8 = require("obsidian");
 var ASANA_TASK_VIEW_TYPE = "asana-task-view";
-var AsanaTaskView = class extends import_obsidian7.ItemView {
-  constructor(leaf, getSettings) {
+var SECTIONS = [
+  { key: "overdue", title: "Overdue" },
+  { key: "today", title: "Today" },
+  { key: "upcoming", title: "Upcoming" },
+  { key: "none", title: "No due date" }
+];
+var AsanaTaskView = class extends import_obsidian8.ItemView {
+  constructor(leaf, plugin) {
     super(leaf);
-    this.getSettings = getSettings;
-    this.tasks = [];
+    this.plugin = plugin;
     this.refreshTimer = null;
+    this.hasRendered = false;
+    this.renderToken = 0;
   }
   getViewType() {
     return ASANA_TASK_VIEW_TYPE;
   }
   getDisplayText() {
-    return "Asana Tasks";
+    return "Asana tasks";
   }
   getIcon() {
     return "check-square";
   }
   async onOpen() {
-    await this.refresh();
+    this.contentEl.empty();
+    this.contentEl.addClass("asana-sidebar");
+    const header = this.contentEl.createDiv({ cls: "asana-sidebar-header" });
+    const titleWrap = header.createDiv({ cls: "asana-sidebar-titlewrap" });
+    titleWrap.createDiv({ cls: "asana-sidebar-title", text: "My tasks" });
+    this.countEl = titleWrap.createSpan({ cls: "asana-count" });
+    const actions = header.createDiv({ cls: "asana-card-actions" });
+    iconButton(actions, "plus", "Create task", () => new CreateTaskModal(this.plugin).open());
+    iconButton(actions, "refresh-cw", "Refresh", () => {
+      this.plugin.api.clearCache();
+      void this.refresh();
+    });
+    this.body = this.contentEl.createDiv({ cls: "asana-sidebar-body" });
+    const later = (0, import_obsidian8.debounce)(() => void this.refresh(), 800, true);
+    this.registerEvent(this.plugin.events.on("tasks-changed", later));
+    this.registerEvent(
+      this.plugin.events.on("settings-changed", () => {
+        this.startAutoRefresh();
+        later();
+      })
+    );
     this.startAutoRefresh();
+    await this.refresh();
   }
-  onClose() {
+  async onClose() {
     this.stopAutoRefresh();
-    return Promise.resolve();
   }
   startAutoRefresh() {
     this.stopAutoRefresh();
-    const interval = this.getSettings().taskListRefreshInterval;
-    if (interval > 0) {
+    const seconds = this.plugin.settings.taskListRefreshInterval;
+    if (seconds > 0) {
       this.refreshTimer = window.setInterval(() => {
+        this.plugin.api.clearCache();
         void this.refresh();
-      }, interval * 1e3);
+      }, Math.max(30, seconds) * 1e3);
+      this.registerInterval(this.refreshTimer);
     }
   }
   stopAutoRefresh() {
-    if (this.refreshTimer) {
+    if (this.refreshTimer !== null) {
       window.clearInterval(this.refreshTimer);
       this.refreshTimer = null;
     }
   }
   async refresh() {
-    const settings = this.getSettings();
-    const container = this.containerEl.children[1];
-    container.empty();
-    if (!settings.pat) {
-      container.createEl("p", {
-        text: "Configure your Asana PAT in plugin settings to get started.",
-        cls: "asana-empty"
-      });
+    const token = ++this.renderToken;
+    const { settings, api } = this.plugin;
+    if (!api.hasToken || !settings.defaultWorkspaceGid) {
+      this.hasRendered = false;
+      this.countEl.setText("");
+      this.body.empty();
+      renderSetupCard(this.body, this.plugin, !api.hasToken);
       return;
     }
-    container.createDiv({ cls: "asana-loading", text: "Loading tasks\u2026" });
+    if (!this.hasRendered) {
+      this.body.empty();
+      renderSkeleton(this.body, 5);
+    } else {
+      this.body.addClass("asana-is-refreshing");
+    }
     try {
-      const api = new AsanaAPI(settings.pat);
-      if (!settings.defaultWorkspaceGid) {
-        container.empty();
-        container.createEl("p", {
-          text: 'Set a Default Workspace GID in plugin settings, or click "Connect" to auto-detect.',
-          cls: "asana-empty"
-        });
+      let tasks = await api.getMyTasks(settings.defaultWorkspaceGid, settings.showCompletedTasks);
+      if (token !== this.renderToken)
         return;
-      }
-      this.tasks = await api.getMyTasks(settings.defaultWorkspaceGid);
-      if (!settings.showCompletedTasks) {
-        this.tasks = this.tasks.filter((t) => !t.completed);
-      }
-      container.empty();
-      this.render(container, api);
+      if (!settings.showCompletedTasks)
+        tasks = tasks.filter((t) => !t.completed);
+      this.body.empty();
+      this.render(tasks);
+      this.hasRendered = true;
     } catch (e) {
-      container.empty();
-      container.createEl("p", { text: "Error: " + errorMessage(e), cls: "asana-error" });
+      if (token !== this.renderToken)
+        return;
+      this.body.empty();
+      renderError(this.body, e, () => void this.refresh());
+    } finally {
+      if (token === this.renderToken)
+        this.body.removeClass("asana-is-refreshing");
     }
   }
-  render(container, api) {
-    const header = container.createDiv({ cls: "asana-sidebar-header" });
-    header.createEl("h4", { text: "My Tasks", cls: "asana-sidebar-title" });
-    const controls = header.createDiv({ cls: "asana-sidebar-controls" });
-    const refreshBtn = controls.createEl("button", {
-      cls: "asana-icon-btn",
-      title: "Refresh"
-    });
-    (0, import_obsidian7.setIcon)(refreshBtn, "refresh-cw");
-    refreshBtn.addEventListener("click", () => {
-      void this.refresh();
-    });
-    if (this.tasks.length === 0) {
-      container.createEl("p", { text: "No open tasks.", cls: "asana-empty" });
+  render(tasks) {
+    const open = tasks.filter((t) => !t.completed).length;
+    this.countEl.setText(String(open));
+    if (tasks.length === 0) {
+      const empty = this.body.createDiv({ cls: "asana-empty asana-empty-big" });
+      empty.createDiv({ text: "All clear" });
+      empty.createDiv({ cls: "asana-empty-sub", text: "You have no open tasks in this workspace." });
       return;
     }
-    const overdue = [];
-    const dueToday = [];
-    const upcoming = [];
-    const noDue = [];
-    const today = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
-    for (const task of this.tasks) {
-      if (!task.due_on) {
-        noDue.push(task);
-      } else if (task.due_on < today) {
-        overdue.push(task);
-      } else if (task.due_on === today) {
-        dueToday.push(task);
-      } else {
-        upcoming.push(task);
-      }
-    }
-    if (overdue.length)
-      this.renderSection(container, "\u26A0 Overdue", overdue, api, true);
-    if (dueToday.length)
-      this.renderSection(container, "Today", dueToday, api);
-    if (upcoming.length)
-      this.renderSection(container, "Upcoming", upcoming, api);
-    if (noDue.length)
-      this.renderSection(container, "No due date", noDue, api);
-  }
-  renderSection(container, title, tasks, api, isOverdue = false) {
-    const section = container.createDiv({ cls: "asana-section" });
-    section.createEl("h5", {
-      text: title,
-      cls: "asana-section-title" + (isOverdue ? " asana-overdue-title" : "")
-    });
-    const list = section.createEl("ul", { cls: "asana-sidebar-list" });
-    for (const task of tasks) {
-      const li = list.createEl("li", { cls: "asana-sidebar-item" });
-      const checkbox = li.createEl("input", {
-        type: "checkbox",
-        cls: "asana-task-checkbox"
-      });
-      checkbox.checked = task.completed;
-      const info = li.createDiv({ cls: "asana-sidebar-item-info" });
-      const link = info.createEl("a", {
-        text: task.name,
-        href: task.permalink_url,
-        cls: "asana-sidebar-task-name"
-      });
-      if (task.completed)
-        link.addClass("asana-completed");
-      if (task.projects.length > 0) {
-        info.createSpan({
-          text: task.projects[0].name,
-          cls: "asana-sidebar-project"
-        });
-      }
-      checkbox.addEventListener("change", () => {
-        void this.toggleComplete(task, checkbox, link, li, api);
-      });
-    }
-  }
-  async toggleComplete(task, checkbox, link, li, api) {
-    try {
-      if (checkbox.checked) {
-        await api.completeTask(task.gid);
-      } else {
-        await api.uncompleteTask(task.gid);
-      }
-      link.toggleClass("asana-completed", checkbox.checked);
-      li.toggleClass("asana-item-done", checkbox.checked);
-    } catch (e) {
-      checkbox.checked = !checkbox.checked;
-      new import_obsidian7.Notice("Failed to update task: " + errorMessage(e));
+    const today = localToday();
+    const groups = groupByDue(tasks, today);
+    for (const { key, title } of SECTIONS) {
+      const items = groups[key];
+      if (!items.length)
+        continue;
+      const section = this.body.createDiv({ cls: `asana-section is-${key}` });
+      const h = section.createDiv({ cls: "asana-section-title" });
+      h.createSpan({ text: title });
+      h.createSpan({ cls: "asana-section-count", text: String(items.length) });
+      const list = section.createDiv({ cls: "asana-list" });
+      for (const t of items)
+        renderTaskRow(list, t, this.plugin, { today, showProject: true });
     }
   }
 };
 
 // src/main.ts
-var AsanaPlugin = class extends import_obsidian8.Plugin {
+var SECRET_ID = "asana-connect-pat";
+var DEDUPE_MS = 2e3;
+function linkLabel(name) {
+  return name.replace(/([[\]\\])/g, "\\$1");
+}
+function taskLink(task) {
+  return `[${linkLabel(task.name)}](${task.permalink_url})`;
+}
+function taskEmbed(task) {
+  return "```asana-task\n" + task.gid + "\n```\n";
+}
+var AsanaPlugin = class extends import_obsidian9.Plugin {
+  constructor() {
+    super(...arguments);
+    /** "tasks-changed" after any write; "settings-changed" after settings are saved. */
+    this.events = new import_obsidian9.Events();
+    this.recentToggles = /* @__PURE__ */ new Map();
+  }
+  /** SecretStorage only exists on Obsidian 1.11.4+, so it is feature-detected. */
+  get secrets() {
+    return this.app.secretStorage;
+  }
+  get usesSecretStorage() {
+    return !!this.secrets;
+  }
+  getToken() {
+    var _a;
+    const secrets = this.secrets;
+    if (secrets)
+      return (_a = secrets.getSecret(SECRET_ID)) != null ? _a : "";
+    return this.settings.pat;
+  }
+  async setToken(token) {
+    const secrets = this.secrets;
+    if (secrets) {
+      secrets.setSecret(SECRET_ID, token);
+      this.settings.pat = "";
+    } else {
+      this.settings.pat = token;
+    }
+    await this.saveSettings();
+  }
   async onload() {
     await this.loadSettings();
-    this.registerView(ASANA_TASK_VIEW_TYPE, (leaf) => {
-      return new AsanaTaskView(leaf, () => this.settings);
-    });
+    this.api = new AsanaAPI(() => this.getToken());
+    if (this.usesSecretStorage && this.settings.pat)
+      await this.setToken(this.settings.pat);
+    this.registerView(ASANA_TASK_VIEW_TYPE, (leaf) => new AsanaTaskView(leaf, this));
     this.registerMarkdownCodeBlockProcessor("asana-task", (source, el, ctx) => {
-      const renderer = new TaskEmbedRenderer(el, source, this.settings);
-      ctx.addChild(renderer);
+      ctx.addChild(new TaskEmbedRenderer(el, source, this));
     });
     this.registerMarkdownCodeBlockProcessor("asana-tasks", (source, el, ctx) => {
-      const renderer = new TaskListRenderer(el, source, this.settings);
-      ctx.addChild(renderer);
+      ctx.addChild(new TaskListRenderer(el, source, this));
     });
+    this.registerEditorExtension(checkboxSyncExtension(this));
+    this.registerMarkdownPostProcessor(checkboxSyncPostProcessor(this));
+    this.registerCommands();
+    this.addRibbonIcon("check-square", "Open Asana tasks", () => void this.activateSidebar());
+    this.addSettingTab(new AsanaSettingTab(this.app, this));
+  }
+  registerCommands() {
     this.addCommand({
       id: "open-task-sidebar",
-      name: "Open My Tasks sidebar",
-      callback: () => this.activateSidebar()
+      name: "Open my tasks sidebar",
+      callback: () => void this.activateSidebar()
     });
     this.addCommand({
       id: "create-task",
-      name: "Create Asana task",
+      name: "Create task",
       callback: () => {
-        new CreateTaskModal(this.app, this.settings).open();
+        new CreateTaskModal(this, { sourceFile: this.app.workspace.getActiveFile() }).open();
       }
     });
     this.addCommand({
       id: "create-task-from-selection",
-      name: "Create Asana task from selection and insert link",
-      editorCallback: (editor) => {
+      name: "Create task from selection and insert it",
+      editorCallback: (editor, ctx) => {
         const selection = editor.getSelection().trim();
-        const modal = new CreateTaskModal(this.app, this.settings, (url, name) => {
-          const link = `[${name}](${url})`;
-          if (selection) {
-            editor.replaceSelection(link);
-          } else {
-            editor.replaceRange(link, editor.getCursor());
-          }
+        const modal = new CreateTaskModal(this, {
+          sourceFile: ctx.file,
+          onCreated: (task, mode) => this.insertTask(editor, task, mode, !!selection)
         });
-        if (selection) {
-          modal.name = selection;
-        }
+        if (selection)
+          modal.name = selection.replace(/^\s*(?:[-*+]\s+(?:\[.\]\s+)?)?/, "");
         modal.open();
       }
     });
     this.addCommand({
       id: "search-and-insert-task",
-      name: "Search Asana tasks and insert link",
+      name: "Search tasks and insert link",
       editorCallback: (editor) => {
-        new TaskSearchModal(this.app, this.settings, (task) => {
-          const link = `[${task.name}](${task.permalink_url})`;
-          editor.replaceRange(link, editor.getCursor());
-        }).open();
+        new TaskSearchModal(this, (task) => this.insertTask(editor, task, "link", false)).open();
       }
     });
     this.addCommand({
       id: "search-and-embed-task",
-      name: "Search Asana tasks and embed block",
+      name: "Search tasks and insert embedded card",
       editorCallback: (editor) => {
-        new TaskSearchModal(this.app, this.settings, (task) => {
-          const block = `\`\`\`asana-task
-${task.gid}
-\`\`\`
-`;
-          editor.replaceRange(block, editor.getCursor());
-        }).open();
+        new TaskSearchModal(this, (task) => this.insertTask(editor, task, "embed", false)).open();
       }
+    });
+    this.addCommand({
+      id: "toggle-task-on-line",
+      name: "Complete or reopen the task linked on this line",
+      editorCallback: (editor) => void this.toggleTaskOnLine(editor)
     });
     this.addCommand({
       id: "link-note-to-task",
-      name: "Link this note to an Asana task",
+      name: "Link this note to a task",
       checkCallback: (checking) => {
-        const view = this.app.workspace.getActiveViewOfType(import_obsidian8.MarkdownView);
-        if (!view)
+        var _a;
+        const file = (_a = this.app.workspace.getActiveViewOfType(import_obsidian9.MarkdownView)) == null ? void 0 : _a.file;
+        if (!file)
           return false;
-        if (checking)
-          return true;
-        new TaskSearchModal(this.app, this.settings, async (task) => {
-          const file = view.file;
-          if (!file)
-            return;
-          await this.app.fileManager.processFrontMatter(file, (fm) => {
-            fm["asana-task-gid"] = task.gid;
-            fm["asana-task-url"] = task.permalink_url;
-            fm["asana-task-name"] = task.name;
-          });
-          new import_obsidian8.Notice(`Note linked to: ${task.name}`);
-        }).open();
+        if (!checking) {
+          new TaskSearchModal(this, async (task) => {
+            await this.app.fileManager.processFrontMatter(file, (fm) => {
+              fm["asana-task-gid"] = task.gid;
+              fm["asana-task-url"] = task.permalink_url;
+              fm["asana-task-name"] = task.name;
+              fm["asana-task-completed"] = task.completed;
+            });
+            new import_obsidian9.Notice(`Linked this note to \u201C${task.name}\u201D`);
+          }).open();
+        }
         return true;
       }
     });
-    this.addCommand({
-      id: "sync-linked-task",
-      name: "Sync linked Asana task status",
+    const linkedCommand = (id, name, run) => this.addCommand({
+      id,
+      name,
       checkCallback: (checking) => {
-        const view = this.app.workspace.getActiveViewOfType(import_obsidian8.MarkdownView);
-        if (!(view == null ? void 0 : view.file))
+        const file = this.app.workspace.getActiveFile();
+        const gid = file && this.linkedGid(file);
+        if (!file || !gid)
           return false;
-        if (checking)
-          return true;
-        void this.syncLinkedTask(view.file);
+        if (!checking)
+          void run(file, gid);
         return true;
       }
     });
-    this.addCommand({
-      id: "complete-linked-task",
-      name: "Complete linked Asana task",
-      checkCallback: (checking) => {
-        const view = this.app.workspace.getActiveViewOfType(import_obsidian8.MarkdownView);
-        if (!(view == null ? void 0 : view.file))
-          return false;
-        if (checking)
-          return true;
-        void this.toggleLinkedTaskComplete(view.file, true);
-        return true;
-      }
-    });
-    this.addRibbonIcon("check-square", "Asana Tasks", () => {
-      void this.activateSidebar();
-    });
-    this.addSettingTab(new AsanaSettingTab(this.app, this));
-    this.app.workspace.onLayoutReady(() => {
-      if (this.settings.pat && this.settings.defaultWorkspaceGid) {
-        void this.activateSidebar();
-      }
-    });
+    linkedCommand("sync-linked-task", "Sync linked task into note properties", (f, gid) => this.syncLinkedTask(f, gid));
+    linkedCommand("complete-linked-task", "Complete linked task", (f, gid) => this.setLinkedTaskCompleted(f, gid, true));
+    linkedCommand("reopen-linked-task", "Reopen linked task", (f, gid) => this.setLinkedTaskCompleted(f, gid, false));
+  }
+  insertTask(editor, task, mode, replaceSelection) {
+    let text = mode === "embed" ? taskEmbed(task) : taskLink(task);
+    if (mode === "embed") {
+      const cur = editor.getCursor("from");
+      if (cur.ch > 0)
+        text = "\n" + text;
+    }
+    if (replaceSelection)
+      editor.replaceSelection(text);
+    else
+      editor.replaceRange(text, editor.getCursor());
+  }
+  linkedGid(file) {
+    var _a, _b;
+    const fm = (_a = this.app.metadataCache.getFileCache(file)) == null ? void 0 : _a.frontmatter;
+    const raw = (_b = fm == null ? void 0 : fm["asana-task-gid"]) != null ? _b : fm == null ? void 0 : fm["asana-task-url"];
+    return raw ? resolveGid(String(raw)) : null;
   }
   async loadSettings() {
     const loaded = await this.loadData();
@@ -895,6 +1724,12 @@ ${task.gid}
   }
   async saveSettings() {
     await this.saveData(this.settings);
+    this.events.trigger("settings-changed");
+  }
+  openSettings() {
+    const setting = this.app.setting;
+    setting == null ? void 0 : setting.open();
+    setting == null ? void 0 : setting.openTabById(this.manifest.id);
   }
   async activateSidebar() {
     var _a;
@@ -906,46 +1741,74 @@ ${task.gid}
     }
     await workspace.revealLeaf(leaf);
   }
-  async syncLinkedTask(file) {
-    var _a;
-    const fm = (_a = this.app.metadataCache.getFileCache(file)) == null ? void 0 : _a.frontmatter;
-    const gid = fm == null ? void 0 : fm["asana-task-gid"];
-    if (!gid) {
-      new import_obsidian8.Notice("No Asana task linked to this note. Use 'Link this note to an Asana task' first.");
-      return;
-    }
+  /**
+   * Single entry point for completing/reopening. Returns true on success. Shows a
+   * notice on failure, and broadcasts "tasks-changed" so every view refreshes.
+   */
+  async setTaskCompleted(gid, completed, opts = {}) {
+    const key = `${gid}:${completed}`;
+    const last = this.recentToggles.get(key);
+    if (last && Date.now() - last < DEDUPE_MS)
+      return true;
+    this.recentToggles.set(key, Date.now());
     try {
-      const api = new AsanaAPI(this.settings.pat);
-      const task = await api.getTask(gid);
-      await this.app.fileManager.processFrontMatter(file, (f) => {
-        var _a2, _b, _c;
-        f["asana-task-completed"] = task.completed;
-        f["asana-task-name"] = task.name;
-        f["asana-due-on"] = (_a2 = task.due_on) != null ? _a2 : "";
-        f["asana-assignee"] = (_c = (_b = task.assignee) == null ? void 0 : _b.name) != null ? _c : "";
-      });
-      new import_obsidian8.Notice(`Synced: ${task.name} (${task.completed ? "completed" : "open"})`);
+      const task = await this.api.setCompleted(gid, completed);
+      if (opts.notify)
+        new import_obsidian9.Notice(`${completed ? "Completed" : "Reopened"} \u201C${task.name}\u201D in Asana`);
+      this.events.trigger("tasks-changed", gid);
+      return true;
     } catch (e) {
-      new import_obsidian8.Notice("Sync failed: " + errorMessage(e));
+      this.recentToggles.delete(key);
+      new import_obsidian9.Notice(`Couldn't ${completed ? "complete" : "reopen"} the task: ${errorMessage(e)}`);
+      return false;
     }
   }
-  async toggleLinkedTaskComplete(file, complete) {
-    var _a;
-    const fm = (_a = this.app.metadataCache.getFileCache(file)) == null ? void 0 : _a.frontmatter;
-    const gid = fm == null ? void 0 : fm["asana-task-gid"];
+  async toggleTaskOnLine(editor) {
+    const lineNo = editor.getCursor().line;
+    const line = editor.getLine(lineNo);
+    const url = findAsanaUrl(line);
+    const gid = url && resolveGid(url);
     if (!gid) {
-      new import_obsidian8.Notice("No Asana task linked to this note.");
+      new import_obsidian9.Notice("There's no Asana task link on this line.");
+      return;
+    }
+    const box = lineCheckboxState(line);
+    if (box) {
+      const ch = box.checked ? " " : "x";
+      editor.replaceRange(ch, { line: lineNo, ch: box.charIndex }, { line: lineNo, ch: box.charIndex + 1 });
+      if (!this.settings.syncCheckboxLines)
+        await this.setTaskCompleted(gid, !box.checked, { notify: true });
       return;
     }
     try {
-      const api = new AsanaAPI(this.settings.pat);
-      const task = complete ? await api.completeTask(gid) : await api.uncompleteTask(gid);
-      await this.app.fileManager.processFrontMatter(file, (f) => {
-        f["asana-task-completed"] = task.completed;
-      });
-      new import_obsidian8.Notice(`Task marked ${task.completed ? "open" : "complete"}: ${task.name}`);
+      const task = await this.api.getTask(gid);
+      await this.setTaskCompleted(gid, !task.completed, { notify: true });
     } catch (e) {
-      new import_obsidian8.Notice("Failed: " + errorMessage(e));
+      new import_obsidian9.Notice("Couldn't load the task: " + errorMessage(e));
+    }
+  }
+  async syncLinkedTask(file, gid) {
+    try {
+      this.api.clearCache();
+      const task = await this.api.getTask(gid);
+      await this.app.fileManager.processFrontMatter(file, (f) => {
+        var _a, _b, _c;
+        f["asana-task-completed"] = task.completed;
+        f["asana-task-name"] = task.name;
+        f["asana-task-url"] = task.permalink_url;
+        f["asana-due-on"] = (_a = task.due_on) != null ? _a : "";
+        f["asana-assignee"] = (_c = (_b = task.assignee) == null ? void 0 : _b.name) != null ? _c : "";
+      });
+      new import_obsidian9.Notice(`Synced \u201C${task.name}\u201D (${task.completed ? "completed" : "open"})`);
+    } catch (e) {
+      new import_obsidian9.Notice("Sync failed: " + errorMessage(e));
+    }
+  }
+  async setLinkedTaskCompleted(file, gid, completed) {
+    if (await this.setTaskCompleted(gid, completed, { notify: true })) {
+      await this.app.fileManager.processFrontMatter(file, (f) => {
+        f["asana-task-completed"] = completed;
+      });
     }
   }
 };

@@ -1,167 +1,78 @@
-import { MarkdownRenderChild, Notice, setIcon } from "obsidian";
-import { AsanaAPI } from "../api";
-import { errorMessage } from "../errors";
-import { AsanaPluginSettings, AsanaTask } from "../types";
+import type AsanaPlugin from "../main";
+import { AsanaTask } from "../types";
+import { iconButton, renderTaskRow, renderWarnings } from "../ui/components";
+import { localToday } from "../util/dates";
+import { applyListOptions } from "../util/filter";
+import { parseListOptions, TaskListOptions } from "../util/parse";
+import { CreateTaskModal } from "../modals/CreateTaskModal";
+import { AsanaBlock } from "./AsanaBlock";
 
-interface TaskListOptions {
-  mode: "my-tasks" | "project";
-  workspaceGid?: string;
-  projectGid?: string;
-  limit?: number;
-  showCompleted?: boolean;
-  title?: string;
-}
-
-export class TaskListRenderer extends MarkdownRenderChild {
-  private options: TaskListOptions;
-
-  constructor(
-    containerEl: HTMLElement,
-    private source: string,
-    private settings: AsanaPluginSettings
-  ) {
-    super(containerEl);
-    this.options = this.parseOptions(source);
+export class TaskListRenderer extends AsanaBlock {
+  constructor(containerEl: HTMLElement, private source: string, plugin: AsanaPlugin) {
+    super(containerEl, plugin);
   }
 
-  onload() {
-    void this.render();
+  private parsed() {
+    return parseListOptions(this.source, this.plugin.settings.defaultWorkspaceGid);
   }
 
-  parseOptions(source: string): TaskListOptions {
-    const opts: TaskListOptions = {
-      mode: "my-tasks",
-      workspaceGid: this.settings.defaultWorkspaceGid,
-    };
-    for (const line of source.split("\n")) {
-      const [key, ...rest] = line.split(":").map((s) => s.trim());
-      const value = rest.join(":").trim();
-      if (!value) continue;
-      switch (key) {
-        case "mode":
-          opts.mode = value as TaskListOptions["mode"];
-          break;
-        case "project":
-          opts.projectGid = value;
-          break;
-        case "workspace":
-          opts.workspaceGid = value;
-          break;
-        case "limit":
-          opts.limit = parseInt(value) || 20;
-          break;
-        case "show-completed":
-          opts.showCompleted = value === "true";
-          break;
-        case "title":
-          opts.title = value.replace(/^["']|["']$/g, "");
-          break;
-      }
+  protected warnings() {
+    return this.parsed().errors;
+  }
+
+  protected needsWorkspace() {
+    const { options } = this.parsed();
+    return options.mode === "my-tasks" && !options.workspaceGid;
+  }
+
+  protected async fetchData() {
+    const { options, errors } = this.parsed();
+    const showCompleted = options.showCompleted ?? this.plugin.settings.showCompletedTasks;
+    let tasks: AsanaTask[];
+    if (options.mode === "project" && options.projectGid) {
+      tasks = await this.plugin.api.getProjectTasks(options.projectGid, showCompleted);
+    } else if (options.mode === "project") {
+      tasks = [];
+    } else if (options.workspaceGid) {
+      tasks = await this.plugin.api.getMyTasks(options.workspaceGid, showCompleted);
+    } else {
+      throw new Error('No workspace selected. Pick one in the plugin settings, or add "workspace: <gid>" to this block.');
     }
-    return opts;
+    const today = localToday();
+    const visible = applyListOptions(tasks, options, showCompleted, today);
+    return (el: HTMLElement) => this.renderList(el, visible, options, errors, today);
   }
 
-  async render() {
-    this.containerEl.empty();
-    const loading = this.containerEl.createDiv({ cls: "asana-loading" });
-    loading.setText("Loading tasks…");
-    try {
-      const api = new AsanaAPI(this.settings.pat);
-      let tasks: AsanaTask[] = [];
-      if (this.options.mode === "project" && this.options.projectGid) {
-        tasks = await api.getProjectTasks(this.options.projectGid);
-      } else if (this.options.workspaceGid) {
-        tasks = await api.getMyTasks(this.options.workspaceGid);
-      } else {
-        throw new Error(
-          'No workspace GID set. Add "workspace: <gid>" to the block or configure a default in settings.'
-        );
-      }
-
-      const showCompleted = this.options.showCompleted ?? this.settings.showCompletedTasks;
-      if (!showCompleted) {
-        tasks = tasks.filter((t) => !t.completed);
-      }
-      if (this.options.limit) {
-        tasks = tasks.slice(0, this.options.limit);
-      }
-
-      this.containerEl.empty();
-      this.renderList(tasks, api);
-    } catch (e) {
-      this.containerEl.empty();
-      const err = this.containerEl.createDiv({ cls: "asana-error" });
-      err.setText("Asana: " + errorMessage(e));
-    }
-  }
-
-  renderList(tasks: AsanaTask[], api: AsanaAPI) {
-    const wrap = this.containerEl.createDiv({ cls: "asana-task-list" });
-    const titleText =
-      this.options.title || (this.options.mode === "project" ? "Project Tasks" : "My Tasks");
-
-    const titleRow = wrap.createDiv({ cls: "asana-list-header" });
-    titleRow.createEl("h4", { text: titleText, cls: "asana-list-title" });
-    const refreshBtn = titleRow.createEl("button", {
-      cls: "asana-refresh-btn",
-      title: "Refresh",
+  private renderList(el: HTMLElement, tasks: AsanaTask[], options: TaskListOptions, errors: string[], today: string) {
+    const card = el.createDiv({ cls: "asana-card asana-list-block" });
+    const header = card.createDiv({ cls: "asana-card-header" });
+    const titleText = options.title || (options.mode === "project" ? "Project tasks" : "My tasks");
+    header.createDiv({ cls: "asana-card-title", text: titleText });
+    header.createSpan({ cls: "asana-count", text: String(tasks.length) });
+    const actions = header.createDiv({ cls: "asana-card-actions" });
+    iconButton(actions, "plus", "Create task", () => {
+      const m = new CreateTaskModal(this.plugin);
+      if (options.mode === "project" && options.projectGid) m.projectGid = options.projectGid;
+      m.open();
     });
-    setIcon(refreshBtn, "refresh-cw");
-    refreshBtn.addEventListener("click", () => {
-      void this.render();
+    iconButton(actions, "refresh-cw", "Refresh", () => {
+      this.plugin.api.clearCache();
+      void this.refresh();
     });
+
+    renderWarnings(card, errors);
 
     if (tasks.length === 0) {
-      wrap.createDiv({ cls: "asana-empty", text: "No tasks found." });
+      card.createDiv({ cls: "asana-empty", text: "Nothing here — no tasks match." });
       return;
     }
-
-    const list = wrap.createEl("ul", { cls: "asana-task-list-items" });
-    for (const task of tasks) {
-      const li = list.createEl("li", { cls: "asana-task-list-item" });
-      const checkbox = li.createEl("input", {
-        type: "checkbox",
-        cls: "asana-task-checkbox",
+    const list = card.createDiv({ cls: "asana-list" });
+    for (const t of tasks) {
+      renderTaskRow(list, t, this.plugin, {
+        today,
+        showProject: options.mode === "my-tasks",
+        showAssignee: options.mode === "project",
       });
-      checkbox.checked = task.completed;
-
-      const info = li.createDiv({ cls: "asana-task-list-info" });
-      const link = info.createEl("a", {
-        text: task.name,
-        href: task.permalink_url,
-        cls: "asana-task-list-name",
-      });
-      if (task.completed) link.addClass("asana-completed");
-
-      const sub = info.createDiv({ cls: "asana-task-list-sub" });
-      if (task.due_on) {
-        const overdue = !task.completed && new Date(task.due_on) < new Date();
-        sub.createSpan({
-          cls: "asana-meta-chip asana-due" + (overdue ? " asana-overdue" : ""),
-          text: task.due_on,
-        });
-      }
-      if (task.assignee) {
-        sub.createSpan({ cls: "asana-meta-chip", text: task.assignee.name });
-      }
-
-      checkbox.addEventListener("change", () => {
-        void this.toggleComplete(task, checkbox, link, api);
-      });
-    }
-  }
-
-  async toggleComplete(task: AsanaTask, checkbox: HTMLInputElement, link: HTMLElement, api: AsanaAPI) {
-    try {
-      if (checkbox.checked) {
-        await api.completeTask(task.gid);
-      } else {
-        await api.uncompleteTask(task.gid);
-      }
-      link.toggleClass("asana-completed", checkbox.checked);
-    } catch (e) {
-      checkbox.checked = !checkbox.checked;
-      new Notice("Failed to update task: " + errorMessage(e));
     }
   }
 }
